@@ -426,9 +426,7 @@
       </div>
       <div><label>Shipment No.</label><input id="f-ship" autocomplete="off" oninput="preview()" onpaste="shipPaste(event)" placeholder="Type or paste a row from Excel"></div>
       <div><label>Destination / Route</label><select id="f-dest" onchange="preview()"></select></div>
-      <div><label>Reference (auto = SO / DR)</label><input id="f-ref" readonly placeholder="SO / DR"></div>
       <div><label>Picker</label><input id="f-picker" list="pickerList" autocomplete="off" placeholder="Name"></div>
-      <div><label>Start</label><input type="datetime-local" id="f-start"></div>
     </div>
 
     <div style="margin-top:12px">
@@ -479,7 +477,7 @@
 const SPEED_CAP = 150;
 const DEST_COL = {BAESA:'#60a5fa',CEBU:'#f59e0b',DAVAO:'#34d399',ILOILO:'#fb7185',CDO:'#a78bfa',CARMONA:'#2dd4bf',VILLASIS:'#f472b6',BULACAN:'#facc15'};
 const DESTS = ['BAESA','CEBU','DAVAO','ILOILO','CDO','CARMONA','VILLASIS','BULACAN'];
-const TRUCKS = ['AUV','4W','6W','10W','20F','40','40F','STO'];
+const TRUCKS = ['AUV','4W','6W','10W','20F','40F','STO'];
 const KEY_Q = 'pick_queue_v1', KEY_PICK = 'pick_roster_v1';
 const KEY_LOG = 'pick_target_log_v1', KEY_BRK = 'pick_target_breaks_v1', KEY_SET = 'pick_target_settings_v1';
 
@@ -487,9 +485,9 @@ let entries = [];
 let breaks = [];
 let queue = [];
 let roster = [];
-const DEFAULT_RATES = {AUV:180,'4W':180,'6W':110,'10W':110,'20F':110,'40':110,'40F':110,STO:480};
+const DEFAULT_RATES = {AUV:180,'4W':180,'6W':110,'10W':110,'20F':110,'40F':110,STO:480};
 const DEFAULT_MIN = 15;
-const DEFAULT_VRATES = {AUV:360,'4W':360,'6W':220,'10W':220,'20F':220,'40':220,'40F':220,STO:960};   // validation target qty/hr (adjust in the Target rates tab)
+const DEFAULT_VRATES = {AUV:360,'4W':360,'6W':220,'10W':220,'20F':220,'40F':220,STO:960};   // validation target qty/hr (adjust in the Target rates tab)
 const DEFAULT_VMIN = 10;
 const _set = {};
 let rates = Object.assign({}, DEFAULT_RATES, _set.rates || {});
@@ -634,9 +632,8 @@ function addLine(){
 }
 function removeLine(i){ lines.splice(i,1); if(!lines.length) lines.push({so:'',truck:'4W',qty:0}); renderLines(); preview(); }
 
-function formStart(){ const v = document.getElementById('f-start').value; return v ? new Date(v) : new Date(); }
+function formStart(){ return new Date(); }   // entry start is always the real clock time — no manual entry
 function preview(){
-  document.getElementById('f-ref').value = currentRef();
   const t = computeTarget(lines, formStart());
   document.getElementById('p-qty').textContent = fmt(t.qty);
   document.getElementById('p-net').textContent = fmt(t.netMin);
@@ -650,7 +647,6 @@ function resetForm(){
   document.getElementById('f-type').value = 'STO';
   document.getElementById('f-dest').value='';
   document.getElementById('f-picker').value='';
-  document.getElementById('f-start').value = toLocalInput(new Date());
   onTypeChange();
 }
 
@@ -687,7 +683,6 @@ function resetRates(){
 /* ---------- MODAL ---------- */
 function openEntry(){
   if (!lines.some(l=>l.qty>0)){
-    document.getElementById('f-start').value = toLocalInput(new Date());
     if (document.getElementById('f-type').value === 'STO') onTypeChange();
   }
   preview();
@@ -1751,7 +1746,7 @@ function cleanRec(o){
   Object.keys(o).forEach(k => {
     if (!/^[A-Za-z0-9_]{1,40}$/.test(k)) return;
     const v = o[k];
-    if (k === 'lines') out.lines = (Array.isArray(v) ? v : []).slice(0, 60).map(l => ({ so: sStr(l && l.so, 60), truck: TRUCKS.includes(l && l.truck) ? l.truck : '4W', qty: sNum(l && l.qty) }));
+    if (k === 'lines') out.lines = (Array.isArray(v) ? v : []).slice(0, 60).map(l => ({ so: sStr(l && l.so, 60), truck: (l && l.truck === '40') ? '40F' : TRUCKS.includes(l && l.truck) ? l.truck : '4W', qty: sNum(l && l.qty) }));
     else if (k === 'type') out.type = REC_TYPES.includes(v) ? v : 'SHIPMENT';
     else if (typeof v === 'string') out[k] = sStr(v);
     else if (typeof v === 'number') out[k] = isFinite(v) ? v : null;
@@ -2186,8 +2181,7 @@ window.addEventListener('offline', ()=>{ markOffline(); setSync(false, 'Offline 
 (async function boot(){
   await restoreCache();
   colInit(); foldInit();
-  document.getElementById('f-start').addEventListener('input', preview);
-  document.getElementById('f-start').value = toLocalInput(new Date());
+  setInterval(()=>{ const d = document.getElementById('entryDlg'); if (d && d.open) preview(); }, 1000);   // keep target completion on the live clock while the pop-up is open
   applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
   { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
   document.getElementById('p-work').value = workHrs;
