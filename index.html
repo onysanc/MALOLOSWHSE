@@ -106,6 +106,8 @@
   .tab.on{background:transparent;color:var(--acc);font-weight:600;box-shadow:inset 0 -3px 0 var(--acc)}
   .pane{display:none}
   .pane.on{display:block}
+  .pane.ops.on{display:grid;gap:14px}
+  #logScroll{max-height:74vh}
   .csv{border-color:var(--acc);color:var(--acc)}
   .scroll table th,.scroll table td{text-align:center !important}
   .scroll table td .pbar{margin:4px auto 0;max-width:130px}
@@ -208,9 +210,19 @@
     <h1>WOPS - WAREHOUSE OPERATIONS</h1>
     <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="cloudBtn" onclick="syncNow(true)" title="Supabase cloud sync (always on)">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
   </div>
+  <div>
+  <div class="tabs" role="tablist">
+    <button class="tab" data-tab="ops" onclick="showTab('ops')">📦 Pickings</button>
+    <button class="tab" data-tab="log" onclick="showTab('log')">📋 Log entries <span class="badge" id="l-badge"></span></button>
+    <button class="tab" data-tab="summary" onclick="showTab('summary')">Summary <span class="badge" id="sum-badge"></span></button>
+    <button class="tab" data-tab="perf" onclick="showTab('perf')">🏆 Performance <span class="badge" id="perf-badge"></span></button>
+    <button class="tab" data-tab="pickers" onclick="showTab('pickers')">👷 Pickers <span class="badge" id="pk-badge"></span></button>
+    <button class="tab" data-tab="breaks" onclick="showTab('breaks')">🔒 Break windows <span class="badge" id="b-badge"></span></button>
+    <button class="tab" data-tab="rates" onclick="showTab('rates')">🔒 Target rates (qty/hr) <span class="badge" id="r-badge"></span></button>
+  </div>
+  <!-- PICKINGS: active, validation, pending ahead -->
+  <div class="pane ops" data-pane="ops">
   <div class="foldbar"><button onclick="foldAll(false)" title="Fold Active pickings, Validation and Pending ahead">▸ Fold all sections</button><button onclick="foldAll(true)">▾ Unfold all</button><span class="note">Folded sections still show their counts. Your choice is remembered.</span></div>
-  <p class="note" style="margin:0">Records are saved in this browser (localStorage). Use Export to keep a copy — clearing browser data will erase the log. Use ⬆ Import to load a previous log (CSV from Export CSV, or a JSON backup).</p>
-
   <div class="kpis" id="strip">
     <div class="kpi"><span>Open</span><b style="color:var(--amber)" id="t-open">0</b></div>
     <div class="kpi"><span>Overdue</span><b id="t-over">0</b></div>
@@ -248,16 +260,8 @@
     </div>
     <p class="note" style="margin-top:8px">Load shipments ahead of time, optionally pre-assign a picker, then tap <b>▶ Start</b> when the picker begins. A shipment or STO can be shared by up to <b>5 pickers</b>: fill in the extra picker boxes and choose <b>Even split</b> or <b>Uneven split</b> (type the qty for each picker except the last; the last picker gets the rest) — each picker gets their own entry and clock — the clock starts at that moment with the same targets as a normal entry.</p>
   </details>
-
-  <div>
-  <div class="tabs" role="tablist">
-    <button class="tab" data-tab="log" onclick="showTab('log')">Log <span class="badge" id="l-badge"></span></button>
-    <button class="tab" data-tab="summary" onclick="showTab('summary')">Summary <span class="badge" id="sum-badge"></span></button>
-    <button class="tab" data-tab="perf" onclick="showTab('perf')">🏆 Performance <span class="badge" id="perf-badge"></span></button>
-    <button class="tab" data-tab="pickers" onclick="showTab('pickers')">👷 Pickers <span class="badge" id="pk-badge"></span></button>
-    <button class="tab" data-tab="breaks" onclick="showTab('breaks')">🔒 Break windows <span class="badge" id="b-badge"></span></button>
-    <button class="tab" data-tab="rates" onclick="showTab('rates')">🔒 Target rates (qty/hr) <span class="badge" id="r-badge"></span></button>
   </div>
+
   <!-- PICKER ROSTER -->
   <div class="card pane" data-pane="pickers">
     <p class="note" style="margin:0 0 10px">Preset picker names. They appear as a pick-list in every Picker field (new entry, pending queue, assign-to-selected).</p>
@@ -347,6 +351,7 @@
 
   <!-- LOG -->
   <div class="card pane" data-pane="log">
+  <p class="note" style="margin:0 0 10px">Records are saved in this browser (localStorage). Use Export to keep a copy — clearing browser data will erase the log. Use ⬆ Import to load a previous log (CSV from Export CSV, or a JSON backup).</p>
     <div class="chips" id="lfilt" style="margin-bottom:10px"></div>
     <div class="row" style="justify-content:flex-end;margin-bottom:10px">
       <input id="q" placeholder="Search shipment / reference / SO / DR / picker" oninput="renderLog()" style="width:230px">
@@ -1018,7 +1023,7 @@ function submitPw(){
 function openTab(k){
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on', p.dataset.pane===k));
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t.dataset.tab===k));
-  try { localStorage.setItem('pick_tab_v1', k); } catch(e){}
+  try { localStorage.setItem('pick_tab_v2', k); } catch(e){}
 }
 
 /* ---------- THEME ---------- */
@@ -1808,7 +1813,7 @@ colInit(); foldInit();
 document.getElementById('f-start').addEventListener('input', preview);
 document.getElementById('f-start').value = toLocalInput(new Date());
 applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
-{ const _t = (()=>{ try { return localStorage.getItem('pick_tab_v1'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'log' : _t); }
+{ const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
 document.getElementById('p-work').value = workHrs;
 fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn(); if (sbOn()) syncNow().then(autoMigrate);
 setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
