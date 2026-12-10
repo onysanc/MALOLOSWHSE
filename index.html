@@ -262,6 +262,7 @@
   <details class="card" id="qCard" open>
     <summary><h2>Pending ahead</h2><span class="badge" id="q-badge"></span></summary>
     <div class="qbar">
+      <div><label for="q-search">Search shipment / SO / DR</label><input id="q-search" type="search" placeholder="Type or paste number(s)" autocomplete="off" oninput="renderQueue()" style="width:230px"></div>
       <button class="pri" onclick="openQPaste()">📋 Paste from Excel</button>
       <button onclick="openEntry()">＋ Add one</button>
       <button class="x" onclick="clearQueue()">Clear queue</button>
@@ -745,10 +746,19 @@ function pickerNames(){
   [...queue.map(q=>q.picker), ...queue.map(q=>q.picker2), ...entries.map(e=>e.picker)].forEach(n=>{ n=(n||'').trim(); if (n && !seen.has(n.toLowerCase())){ seen.add(n.toLowerCase()); out.push(n); } });
   return out.slice(0, 60);
 }
+/* search by shipment or SO / DR; several numbers may be pasted, separated by spaces or commas */
+function qMatch(q){
+  const terms = document.getElementById('q-search').value.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  if (!terms.length) return true;
+  const hay = [q.shipment_no, ...q.lines.map(l=>l.so)].map(v=>String(v||'').toLowerCase());
+  return terms.some(t=>hay.some(h=>h.includes(t)));
+}
+const qShown = () => queue.filter(qMatch);
 function renderQueue(){
   fillPickerList();
   const tb = document.getElementById('queue');
-  tb.innerHTML = queue.length ? queue.map(q=>{
+  const shown = qShown(), searching = !!document.getElementById('q-search').value.trim();
+  tb.innerHTML = shown.length ? shown.map(q=>{
     const sel = qSel.has(q.id);
     return `<tr class="qrow ${sel?'sel':''}" data-qid="${q.id}">
       <td><input type="checkbox" class="qchk" ${sel?'checked':''} onchange="qToggle('${q.id}',this.checked)" aria-label="Select"></td>
@@ -762,10 +772,10 @@ function renderQueue(){
       <td><div class="qpk"><div class="qpk-in">${QPK.slice(0,qPkVisible(q)).map((k,i)=>qPkInput(q,i)).join('')}${qPkVisible(q)<QMAX ? `<button type="button" class="qpk-add" title="Add another picker (up to ${QMAX})" aria-label="Add another picker" onclick="qAddPicker('${q.id}')">+</button>` : ''}</div>${qPickExtra(q)}</div></td>
       <td style="white-space:nowrap"><button class="ok" onclick="startQueued(['${q.id}'])">▶ Start</button> <button class="x" onclick="delQueued('${q.id}')" aria-label="Remove">✕</button></td>
     </tr>`;
-  }).join('') : '<tr><td colspan="10" class="note" style="text-align:center;padding:18px">Nothing queued — tap 📋 Paste from Excel to load the next shipments ahead of time.</td></tr>';
+  }).join('') : queue.length ? '<tr><td colspan="10" class="note" style="text-align:center;padding:18px">No pending shipment or SO / DR matches your search.</td></tr>' : '<tr><td colspan="10" class="note" style="text-align:center;padding:18px">Nothing queued — tap 📋 Paste from Excel to load the next shipments ahead of time.</td></tr>';
   const all = document.getElementById('q-all');
-  all.checked = queue.length > 0 && queue.every(q=>qSel.has(q.id));
-  document.getElementById('q-badge').textContent = queue.length ? `${queue.length} waiting · ${fmt(queue.reduce((s,q)=>s+qTotal(q),0))} qty` : 'empty';
+  all.checked = shown.length > 0 && shown.every(q=>qSel.has(q.id));
+  document.getElementById('q-badge').textContent = queue.length ? (searching ? `${shown.length} found · ` : '') + `${queue.length} waiting · ${fmt(queue.reduce((s,q)=>s+qTotal(q),0))} qty` : 'empty';
 }
 function qNames(str){
   const seen = new Set();
@@ -865,7 +875,7 @@ function qShare(id, i, v){
 function qPickChange(){ persist(); renderQueue(); }
 function qPickInputN(id, i, v){ const q = queue.find(x=>x.id===id); if (q) q[QPK[i]] = v; }
 function qToggle(id, on){ on ? qSel.add(id) : qSel.delete(id); renderQueue(); }
-function qToggleAll(on){ queue.forEach(q=>on ? qSel.add(q.id) : qSel.delete(q.id)); renderQueue(); }
+function qToggleAll(on){ qShown().forEach(q=>on ? qSel.add(q.id) : qSel.delete(q.id)); renderQueue(); }
 function delQueued(id){ queue = queue.filter(q=>q.id!==id); qSel.delete(id); persist(); renderQueue(); }
 function clearQueue(){
   if (!queue.length) return;
@@ -921,10 +931,10 @@ function startQueued(ids){
   if (firstMissing) alert(`Enter a picker name first for ${miss} item(s) (e.g. ${firstMissing.dest} ${firstMissing.shipment_no}).`);
 }
 function bulkAssign(start){
-  const ids = queue.filter(q=>qSel.has(q.id)).map(q=>q.id);
+  const ids = qShown().filter(q=>qSel.has(q.id)).map(q=>q.id);   // rows hidden by search are left alone
   if (!ids.length) return alert('Tick the rows to assign first.');
   const picker = document.getElementById('q-bulk').value.trim();
-  if (picker){ const nm0 = qNames(picker).slice(0,QMAX); const bad = nm0.filter(x=>!rosterMatch(x)); if (bad.length) return alert(notOnRosterMsg(bad)); const nm = nm0.map(rosterMatch); queue.forEach(q=>{ if (qSel.has(q.id)){ QPK.forEach((k,i)=>{ q[k] = nm[i] || ''; }); } }); }
+  if (picker){ const nm0 = qNames(picker).slice(0,QMAX); const bad = nm0.filter(x=>!rosterMatch(x)); if (bad.length) return alert(notOnRosterMsg(bad)); const nm = nm0.map(rosterMatch); queue.forEach(q=>{ if (ids.includes(q.id)){ QPK.forEach((k,i)=>{ q[k] = nm[i] || ''; }); } }); }
   else if (!start) return alert('Enter a picker name.');
   persist();
   if (start) startQueued(ids); else renderQueue();
