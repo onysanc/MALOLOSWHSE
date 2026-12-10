@@ -210,13 +210,24 @@
   .pick .vin{padding:2px 4px;font-size:11px;min-height:0;flex:1;min-width:0}
   .pick .row{gap:6px;flex-wrap:nowrap}
   .vin{width:100%}
+  /* picking and validation side by side */
+  .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .duo>details:not([open]){align-self:start}
+  @media(max-width:900px){.duo{grid-template-columns:minmax(0,1fr)}}
+  /* one-line status bar */
+  .statbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  #strip{display:flex;flex:1;flex-wrap:wrap;gap:8px}
+  #strip .kpi{flex:1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;white-space:nowrap}
+  #strip .kpi b{font-size:16px}
+  /* each card list scrolls on its own */
+  .duo .cards{max-height:40vh;overflow:auto;align-content:start}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="top">
     <h1>WOPS - WAREHOUSE OPERATIONS</h1>
-    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="whoBtn" onclick="setOperator()" title="Your name is saved with edits and deletions">👤 Set name</button><button class="big csv" id="cloudBtn" onclick="syncNow(true)" title="Supabase live records — click to refresh">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
+    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="whoBtn" onclick="setOperator()" title="Your name is saved with edits and deletions">👤 Set name</button><button class="big csv" id="cloudBtn" onclick="syncNow(true)" title="Supabase live records — click to refresh">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select></div>
   </div>
   <div>
   <div id="offBanner" hidden role="status" style="background:var(--openbg);border:1px solid var(--openbd);color:var(--opentx);border-radius:4px;padding:8px 12px;font-size:13px;margin-bottom:10px"></div>
@@ -231,7 +242,7 @@
   </div>
   <!-- PICKINGS: active, validation, pending ahead -->
   <div class="pane ops" data-pane="ops">
-  <div class="foldbar"><button onclick="foldAll(false)" title="Fold Active pickings, Validation and Pending ahead">▸ Fold all sections</button><button onclick="foldAll(true)">▾ Unfold all</button><span class="note">Folded sections still show their counts. Your choice is remembered.</span></div>
+  <div class="statbar">
   <div class="kpis" id="strip">
     <div class="kpi"><span>Open</span><b style="color:var(--amber)" id="t-open">0</b></div>
     <div class="kpi"><span>Overdue</span><b id="t-over">0</b></div>
@@ -239,10 +250,14 @@
     <div class="kpi"><span>For validation</span><b style="color:var(--amber)" id="t-val">0</b></div>
     <div class="kpi"><span>Avg speed %</span><b style="color:var(--blue)" id="t-speed">—</b></div>
   </div>
+  <div class="foldbar"><button onclick="foldAll(false)" title="Fold Active pickings, Validation and Pending ahead">▸ Fold all</button><button onclick="foldAll(true)">▾ Unfold all</button></div>
+  </div>
 
+  <div class="duo">
   <details class="card" id="actCard" open><summary><h2>Active pickings</h2><span class="badge" id="a-badge"></span></summary><div class="cards" id="active"></div></details>
 
   <details class="card" id="valCard" open><summary><h2>Validation</h2><span class="badge" id="v-badge"></span></summary><div class="cards" id="valq"></div></details>
+  </div>
 
   <details class="card" id="qCard" open>
     <summary><h2>Pending ahead</h2><span class="badge" id="q-badge"></span></summary>
@@ -1128,7 +1143,7 @@ function renderActive(){
       <div class="pm"><span class="vtime" style="color:${late?'var(--rose)':'var(--acc)'}">${hm(Math.abs(mins))} ${late?'overdue':'left'}</span><button class="ok" onclick="finishNow('${e.id}')">✔ Finish</button></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`;
-  }).join('') : '<div class="note card" style="grid-column:1/-1;text-align:center">No open pickings — tap ＋ New entry to start one.</div>';
+  }).join('') : '<div class="note card" style="grid-column:1/-1;text-align:center">No open pickings — use ＋ Add one under Pending ahead to start one.</div>';
 }
 function renderChips(){
   renderLogFilters();
