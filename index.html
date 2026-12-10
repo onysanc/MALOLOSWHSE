@@ -1357,7 +1357,7 @@ function renderLog(){
     return `<tr>
       <td>${fmtDT(e.loggedAt)}</td>
       <td><span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span></td>
-      <td class="num" style="text-align:left;white-space:nowrap">${esc(e.shipment_no)}${editBtn(`guard(()=>editShipment('${e.id}'))`, 'Edit shipment no. — password required')}${e.updatedAt ? `<div><span class="tag open" title="Was ${esc(e.prev_shipment)}${e.updatedBy ? ' · by ' + esc(e.updatedBy) : ''}">UPDATED ${fmtDT(e.updatedAt)}</span></div>` : ''}</td>
+      <td class="num" style="text-align:left;white-space:nowrap">${esc(e.shipment_no)}${editBtn(`editShipment('${e.id}')`, 'Edit shipment no.')}${e.updatedAt ? `<div><span class="tag open" title="Was ${esc(e.prev_shipment)}${e.updatedBy ? ' · by ' + esc(e.updatedBy) : ''}">UPDATED ${fmtDT(e.updatedAt)}</span></div>` : ''}</td>
       <td>${destTag(e.dest)}</td>
       <td class="num" style="text-align:left">${esc(e.ref || '—')}</td>
       <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${esc(l.truck)} · ${fmt(l.qty)}</div>`).join('')}</td>
