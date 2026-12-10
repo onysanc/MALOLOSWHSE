@@ -711,7 +711,7 @@ function renderQueue(){
     return `<tr class="qrow ${sel?'sel':''}" data-qid="${q.id}">
       <td><input type="checkbox" class="qchk" ${sel?'checked':''} onchange="qToggle('${q.id}',this.checked)" aria-label="Select"></td>
       <td><span class="tag ${q.type==='STO'?'sto':''}">${esc(q.type)}</span></td>
-      <td class="num">${esc(q.shipment_no)}</td>
+      <td class="num" style="white-space:nowrap">${esc(q.shipment_no)}${editBtn(`editQueueShipment('${q.id}')`, 'Edit shipment no.')}</td>
       <td>${destTag(q.dest)}</td>
       <td>${q.lines.map(l=>`<span class="num qsub">${esc(l.so||'—')}</span>`).join('')}</td>
       <td>${q.lines.map(l=>`<span class="num qsub">${esc(l.truck)}</span>`).join('')}</td>
@@ -1286,7 +1286,7 @@ function renderLog(){
     return `<tr>
       <td>${fmtDT(e.loggedAt)}</td>
       <td><span class="tag ${e.type==='STO'?'sto':''}">${e.type}</span></td>
-      <td class="num" style="text-align:left">${esc(e.shipment_no)}</td>
+      <td class="num" style="text-align:left;white-space:nowrap">${esc(e.shipment_no)}${editBtn(`guard(()=>editShipment('${e.id}'))`, 'Edit shipment no. — password required')}${e.updatedAt ? `<div><span class="tag open" title="Was ${esc(e.prev_shipment)}">UPDATED ${fmtDT(e.updatedAt)}</span></div>` : ''}</td>
       <td>${destTag(e.dest)}</td>
       <td class="num" style="text-align:left">${esc(e.ref || '—')}</td>
       <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${l.truck} · ${fmt(l.qty)}</div>`).join('')}</td>
@@ -1332,6 +1332,40 @@ function renderLog(){
   const openN = entries.length - doneList.length;
   document.getElementById('l-badge').textContent = `${entries.length} entries · ${openN} open`;
   document.getElementById('sum-badge').textContent = speeds.length ? `avg speed ${(speeds.reduce((a,b)=>a+b,0)/speeds.length).toFixed(0)}%` : '';
+}
+
+/* ---------- EDIT SHIPMENT NO. ---------- */
+function askShipNo(cur){
+  const v = prompt('New Shipment No.', cur);
+  if (v === null) return null;
+  const t = v.trim();
+  if (!t){ alert('Shipment No. cannot be blank.'); return null; }
+  return t === String(cur) ? null : t;
+}
+const editBtn = (call, tip) => `<button onclick="${call}" title="${tip}" aria-label="Edit shipment number" style="padding:1px 6px;margin-left:6px">✎</button>`;
+function editShipment(id){
+  const e = entries.find(x=>x.id===id); if (!e) return;
+  const old = String(e.shipment_no);
+  const ship = askShipNo(old); if (ship === null) return;
+  // split pickings share one shipment, so they are renamed together
+  const same = entries.filter(x=>String(x.shipment_no)===old && x.dest===e.dest);
+  if (same.length > 1 && !confirm(`${same.length} entries share shipment ${old} (${e.dest}).\n\nChange all of them to ${ship}?`)) return;
+  const now = new Date().toISOString();
+  same.forEach(x=>{
+    // a reference built from destination + shipment no. (no SO / DR) follows the new number
+    const base = `${x.dest}-${old}`, ref = String(x.ref || '');
+    if (!x.lines.some(l=>l.so.trim()) && (ref === base || (ref.startsWith(base+'-') && /^\d+$/.test(ref.slice(base.length+1))))){
+      x.ref = ''; x.ref = makeRef(x.dest, ship, '');
+    }
+    x.prev_shipment = old; x.shipment_no = ship; x.updatedAt = now;
+  });
+  persist(); renderLog();
+}
+function editQueueShipment(id){
+  const q = queue.find(x=>x.id===id); if (!q) return;
+  const ship = askShipNo(q.shipment_no); if (ship === null) return;
+  q.shipment_no = ship;
+  persist(); renderQueue();
 }
 
 /* ---------- PERFORMANCE PER PICKER ---------- */
@@ -1491,7 +1525,7 @@ function exportCSV(){
   const head = ['Logged At','Type','Shipment No.','Destination','Reference','SO / DR','Truck Types','Picker','Total Qty','Start',
     'Target Min','Target Hrs','Break Min','Final Min w/ Breaks','Final Hrs w/ Breaks','Target End','Actual End',
     'Rendered Min','Rendered Hrs','Target Qty/Hr','Actual Qty/Hr','Speed %','Status',
-    'Validator','Validation Start','Validation End','Validation Min','Validation Target Min','Validation Speed %','Validation Status'];
+    'Validator','Validation Start','Validation End','Validation Min','Validation Target Min','Validation Speed %','Validation Status','Updated At','Previous Shipment No.'];
   const rows = entries.map(e=>[
     dt(e.loggedAt), e.type, txt(e.shipment_no), e.dest||'', e.ref||'',
     txt(e.lines.map(l=>l.so).join(' | ')), e.lines.map(l=>l.truck+':'+l.qty).join(' | '),
@@ -1501,7 +1535,7 @@ function exportCSV(){
     e.target_min > 0 ? (e.qty/(e.target_min/60)).toFixed(1) : '',
     e.rendered_min > 0 ? (e.qty/(e.rendered_min/60)).toFixed(1) : '',
     e.speed_pct==null ? '' : e.speed_pct.toFixed(1), e.end ? 'DONE' : 'OPEN',
-    e.val_by||'', dt(e.val_start), dt(e.val_end), e.val_min ?? '', e.val_start ? valTargetOf(e) : '', e.val_speed_pct==null ? '' : e.val_speed_pct.toFixed(1), valLabel(e)
+    e.val_by||'', dt(e.val_start), dt(e.val_end), e.val_min ?? '', e.val_start ? valTargetOf(e) : '', e.val_speed_pct==null ? '' : e.val_speed_pct.toFixed(1), valLabel(e), dt(e.updatedAt), txt(e.prev_shipment || '')
   ]);
   const csv = [head, ...rows].map(r=>r.map(csvCell).join(',')).join('\n');
   download(`picking-target-log-${new Date().toISOString().slice(0,10)}.csv`, '\ufeff'+csv, 'text/csv');
@@ -1569,7 +1603,9 @@ function csvToEntries(text){
     let vs = end ? parseDT(get(r, 'validation start')) : null, ve = vs ? parseDT(get(r, 'validation end')) : null;
     if (ve && ve <= vs) ve = null;
     const vmin = ve ? (num(r, 'validation min') ?? Math.max(0, Math.round(((ve - vs) / 60000 - breakOverlapMinutes(vs, ve)) * 10) / 10)) : null;
+    const upd = parseDT(get(r, 'updated at'));
     list.push({
+      ...(upd ? {updatedAt: upd.toISOString(), prev_shipment: get(r, 'previous shipment no.')} : {}),
       id: 'imp-' + hashStr(ref + '|' + start.toISOString()),
       loggedAt: (parseDT(get(r, 'logged at')) || start).toISOString(),
       type, shipment_no: ship, dest, ref, picker, lines: ls,
