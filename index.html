@@ -216,9 +216,10 @@
 <div class="wrap">
   <div class="top">
     <h1>WOPS - WAREHOUSE OPERATIONS</h1>
-    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="cloudBtn" onclick="syncNow()" title="Supabase live records — click to refresh">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
+    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="whoBtn" onclick="setOperator()" title="Your name is saved with edits and deletions">👤 Set name</button><button class="big csv" id="cloudBtn" onclick="syncNow(true)" title="Supabase live records — click to refresh">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
   </div>
   <div>
+  <div id="offBanner" hidden role="status" style="background:var(--openbg);border:1px solid var(--openbd);color:var(--opentx);border-radius:4px;padding:8px 12px;font-size:13px;margin-bottom:10px"></div>
   <div class="tabs" role="tablist">
     <button class="tab" data-tab="ops" onclick="showTab('ops')">📦 Pickings</button>
     <button class="tab" data-tab="log" onclick="showTab('log')">📋 Log entries <span class="badge" id="l-badge"></span></button>
@@ -404,7 +405,7 @@
     <label>Password</label>
     <input type="password" id="pw" autocomplete="off" onkeydown="if(event.key==='Enter')submitPw()">
     <p class="note" id="pwErr" style="color:var(--rose);min-height:16px;margin:6px 0"></p>
-    <div class="row"><button class="pri" onclick="submitPw()">Unlock</button><button onclick="closePw()">Cancel</button></div>
+    <div class="row"><button class="pri" id="pwGo" onclick="submitPw()">Unlock</button><button onclick="closePw()">Cancel</button></div>
   </div>
 </dialog>
 
@@ -509,7 +510,17 @@ const fh = m => (m/60).toFixed(2);
 const hm = m => `${Math.floor(m/60)}h ${String(Math.round(m%60)).padStart(2,'0')}m`;
 const toLocalInput = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const fmtDT = iso => iso ? new Date(iso).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+const KEY_WHO = 'pick_operator_v1';
+const actor = () => { try { return localStorage.getItem(KEY_WHO) || ''; } catch(e){ return ''; } };
+function renderWho(){ const b = document.getElementById('whoBtn'); if (b) b.textContent = actor() ? '👤 ' + actor() : '👤 Set name'; }
+function setOperator(){
+  const v = prompt('Your name (saved with your edits and deletions, so changes can be traced):', actor());
+  if (v === null) return;
+  try { localStorage.setItem(KEY_WHO, cleanName(v).slice(0, 40)); } catch(e){}
+  renderWho();
+}
 
 function rateFor(t){ const r = rates[(t||'').toUpperCase()]; return r > 0 ? r : 110; }
 
@@ -701,7 +712,7 @@ function saveEntry(){
   groupBySO(cleanLines).forEach(g=>{
     const t = computeTarget(g.lines, start);
     entries.unshift({
-      id: Date.now()+'-'+Math.random().toString(36).slice(2,6),
+      id: uid(),
       loggedAt: new Date().toISOString(),
       type, shipment_no: ship, dest, ref: makeRef(dest, ship, g.so), picker,
       lines: g.lines.map(l=>({so:l.so.trim(), truck:l.truck, qty:l.qty})),
@@ -716,7 +727,7 @@ function saveEntry(){
 
 /* ---------- PENDING AHEAD QUEUE ---------- */
 const qSel = new Set();
-const qId = () => 'q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6);
+const qId = () => 'q-' + uid();
 const qTotal = q => q.lines.reduce((s,l)=>s+(l.qty||0),0);
 function pickerNames(){
   return roster.slice();   // only preset roster names are allowed
@@ -882,7 +893,7 @@ function startQueued(ids){
       const pl = parts[i]; if (!pl.length) return;
       const t = computeTarget(pl, now);
       entries.unshift({
-        id: Date.now()+'-'+Math.random().toString(36).slice(2,6),
+        id: uid(),
         loggedAt: now.toISOString(),
         type:q.type, shipment_no:q.shipment_no, dest:q.dest, ref:makeRef(q.dest, q.shipment_no, soOf(pl)), picker,
         lines:pl.map(l=>({so:l.so, truck:l.truck, qty:l.qty})),
@@ -1041,7 +1052,7 @@ function renderRoster(){
 }
 
 /* ---------- TABS ---------- */
-const GATED = ['breaks','rates'], PASS = 'OPS';
+const GATED = ['breaks','rates'];
 let unlocked = false, pendingTab = null, pendingAct = null;
 function showTab(k){
   if (GATED.includes(k) && !unlocked){ askPass(k); return; }
@@ -1053,20 +1064,28 @@ function askPass(k){
   document.getElementById('pw').value = ''; document.getElementById('pwErr').textContent = '';
   document.getElementById('pwDlg').showModal(); document.getElementById('pw').focus();
 }
-function closePw(){ document.getElementById('pwDlg').close(); pendingTab = null; pendingAct = null; }
+function closePw(ok){ document.getElementById('pwDlg').close(); pendingTab = null; pendingAct = null; if (ok !== true){ supAsked = false; if (needSup) supSkipUntil = Date.now() + 5 * 60000; } }
 function askPassFor(fn){
   pendingAct = fn; pendingTab = null;
   document.getElementById('pw').value = ''; document.getElementById('pwErr').textContent = '';
   document.getElementById('pwDlg').showModal(); document.getElementById('pw').focus();
 }
-function submitPw(){
-  const pw = document.getElementById('pw');
-  if (pw.value.trim().toUpperCase() === PASS){
-    const k = pendingTab, act = pendingAct; closePw();
-    if (act) act(); else { unlocked = true; if (k) openTab(k); }
-  } else {
-    document.getElementById('pwErr').textContent = 'Wrong password.'; pw.value = ''; pw.focus();
-  }
+async function submitPw(){
+  const pw = document.getElementById('pw'), err = document.getElementById('pwErr'), btn = document.getElementById('pwGo');
+  if (!pw.value.trim()) return;
+  err.textContent = 'Checking…'; if (btn) btn.disabled = true;
+  try {
+    const r = await sbRpc('wops_pick_sup_login', {p_pin: pw.value});
+    if (r && r.ok){
+      supTok = r.token; supExp = Date.now() + (r.ttl || 600) * 1000; needSup = false; supAsked = false; dirty = true;
+      const k = pendingTab, act = pendingAct; closePw(true);
+      if (act) act(); else { unlocked = true; if (k) openTab(k); }
+      return;
+    }
+    err.textContent = (r && r.msg) || 'Wrong password.'; pw.value = ''; pw.focus();
+  } catch(e){
+    err.textContent = navigator.onLine === false ? 'No connection — supervisor actions need the network.' : 'Could not check the password: ' + String((e && e.message) || e).slice(0, 60);
+  } finally { if (btn) btn.disabled = false; }
 }
 function openTab(k){
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on', p.dataset.pane===k));
@@ -1109,7 +1128,7 @@ function renderActive(){
     const pct = Math.max(0, Math.min(100, (now-st)/Math.max(1,te-st)*100));
     const col = DEST_COL[e.dest] || 'var(--acc)';
     return `<div class="pick ${late?'late':''}" style="--c:${col}" title="${Math.abs(mins)} min · ${fh(Math.abs(mins))} hrs ${late?'overdue':'left'}">
-      <div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${e.type}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>
+      <div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>
       <div class="note">${esc(e.picker)} · ${fmt(e.qty)} qty · ${fmt(e.final_min)} min · end ${fmtDT(e.target_end)}</div>
       <div class="pm"><span class="vtime" style="color:${late?'var(--rose)':'var(--acc)'}">${hm(Math.abs(mins))} ${late?'overdue':'left'}</span><button class="ok" onclick="finishNow('${e.id}')">✔ Finish</button></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
@@ -1123,19 +1142,23 @@ function renderChips(){
   const chip = (v,n)=>`<button class="chip ${cur===v?'on':''}" ${v?`style="--c:${DEST_COL[v]}"`:''} onclick="setDest('${v}')">${v||'ALL'}<b>${n}</b></button>`;
   document.getElementById('dchips').innerHTML = chip('',entries.length) + DESTS.map(d=>chip(d,cnt[d]||0)).join('');
 }
-let logDate = 'all', logStatus = 'all';
+let logDate = 'recent', logStatus = 'all', logLimit = 150;
 const weekStartKey = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7)); return dayKey(d); };
+function inRecent(e){ const d = new Date(); d.setDate(d.getDate() - 6); return dayKey(new Date(e.start)) >= dayKey(d) || !e.end || needsVal(e); }   // last 7 days, plus anything still open or waiting for validation
 function inLogDate(e){
   if (logDate === 'all') return true;
+  if (logDate === 'recent') return inRecent(e);
   const d = dayKey(new Date(e.start));
   return logDate === 'today' ? d === dayKey(new Date()) : d >= weekStartKey();
 }
-function setLogDate(v){ logDate = v; renderLog(); }
-function setLogStatus(v){ logStatus = v; renderLog(); }
+function setLogDate(v){ logDate = v; logLimit = 150; renderLog(); }
+function logMore(){ logLimit += 150; renderLog(); }
+function setLogStatus(v){ logStatus = v; logLimit = 150; renderLog(); }
 function renderLogFilters(){
   const n = f => entries.filter(f).length;
   const c = (on, fn, label, cnt) => `<button class="chip f ${on?'on':''}" onclick="${fn}">${label}<b>${cnt}</b></button>`;
   document.getElementById('lfilt').innerHTML =
+    c(logDate==='recent',"setLogDate('recent')",'Last 7 days',n(inRecent)) +
     c(logDate==='all',"setLogDate('all')",'All dates',entries.length) +
     c(logDate==='today',"setLogDate('today')",'Today',n(e=>dayKey(new Date(e.start)) === dayKey(new Date()))) +
     c(logDate==='week',"setLogDate('week')",'This week',n(e=>dayKey(new Date(e.start)) >= weekStartKey())) +
@@ -1264,7 +1287,7 @@ function renderValidation(){
   document.getElementById('v-badge').textContent = list.length ? `${list.length-run} waiting · ${run} validating` : '';
   document.getElementById('valq').innerHTML = list.length ? list.map(e=>{
     const col = DEST_COL[e.dest] || 'var(--acc)';
-    const head = `<div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${e.type}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>`;
+    const head = `<div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>`;
     if (e.val_start){
       const s = new Date(e.val_start), m = Math.max(0, (now-s)/60000 - breakOverlapMinutes(s, now));
       return `<div class="pick" style="--c:var(--ok)">${head}
@@ -1301,7 +1324,7 @@ function completeEntry(id){
 }
 function reopenEntry(id){
   const e = entries.find(x=>x.id===id); if(!e) return;
-  e.end = null; e.rendered_min = null; e.speed_pct = null;
+  e.end = null; e.rendered_min = null; e.speed_pct = null; e.reopenedBy = actor(); e.reopenedAt = new Date().toISOString();
   e.val_by = ''; e.val_start = null; e.val_end = null; e.val_min = null; e.val_target_min = null; e.val_speed_pct = null;   // validation follows picking
   persist(); renderLog();
 }
@@ -1327,17 +1350,17 @@ function renderLog(){
     (logStatus==='all' || (logStatus==='val' ? needsVal(e) : logStatus==='done' ? !!e.end : !e.end)) &&
     (!q || e.shipment_no.toLowerCase().includes(q) || (e.ref||'').toLowerCase().includes(q) || e.picker.toLowerCase().includes(q) || e.lines.some(l=>l.so.toLowerCase().includes(q))));
 
-  document.getElementById('log').innerHTML = rows.length ? rows.map(e=>{
+  document.getElementById('log').innerHTML = rows.length ? rows.slice(0, logLimit).map(e=>{
     const done = !!e.end;
     const sp = e.speed_pct;
     const spCol = sp==null ? '' : sp>=100 ? 'color:var(--green)' : sp>=80 ? 'color:var(--amber)' : 'color:var(--rose)';
     return `<tr>
       <td>${fmtDT(e.loggedAt)}</td>
-      <td><span class="tag ${e.type==='STO'?'sto':''}">${e.type}</span></td>
-      <td class="num" style="text-align:left;white-space:nowrap">${esc(e.shipment_no)}${editBtn(`guard(()=>editShipment('${e.id}'))`, 'Edit shipment no. — password required')}${e.updatedAt ? `<div><span class="tag open" title="Was ${esc(e.prev_shipment)}">UPDATED ${fmtDT(e.updatedAt)}</span></div>` : ''}</td>
+      <td><span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span></td>
+      <td class="num" style="text-align:left;white-space:nowrap">${esc(e.shipment_no)}${editBtn(`guard(()=>editShipment('${e.id}'))`, 'Edit shipment no. — password required')}${e.updatedAt ? `<div><span class="tag open" title="Was ${esc(e.prev_shipment)}${e.updatedBy ? ' · by ' + esc(e.updatedBy) : ''}">UPDATED ${fmtDT(e.updatedAt)}</span></div>` : ''}</td>
       <td>${destTag(e.dest)}</td>
       <td class="num" style="text-align:left">${esc(e.ref || '—')}</td>
-      <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${l.truck} · ${fmt(l.qty)}</div>`).join('')}</td>
+      <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${esc(l.truck)} · ${fmt(l.qty)}</div>`).join('')}</td>
       <td class="pkcell" title="${esc(e.picker)}">${esc(e.picker)}</td>
       <td class="num">${fmt(e.qty)}</td>
       <td class="num">${fmt(e.target_min)}</td>
@@ -1361,7 +1384,7 @@ function renderLog(){
         <button class="x" onclick="guard(()=>delEntry('${e.id}'))" title="Delete — password required">🔒 ✕</button>
       </td>
     </tr>`;
-  }).join('') : `<tr><td colspan="24" class="note" style="text-align:center;padding:20px">No records${entries.length?' match your filter':' yet'}.</td></tr>`;
+  }).join('') + (rows.length > logLimit ? `<tr><td colspan="24" style="text-align:center;padding:12px"><button onclick="logMore()">Show more (${rows.length - logLimit} more)</button></td></tr>` : '') : `<tr><td colspan="24" class="note" style="text-align:center;padding:20px">No records${entries.length?' match your filter':' yet'}.</td></tr>`;
 
   const doneList = entries.filter(e=>e.end);
   const speeds = doneList.map(e=>e.speed_pct).filter(v=>v!=null);
@@ -1405,7 +1428,7 @@ function editShipment(id){
     if (!x.lines.some(l=>l.so.trim()) && (ref === base || (ref.startsWith(base+'-') && /^\d+$/.test(ref.slice(base.length+1))))){
       x.ref = ''; x.ref = makeRef(x.dest, ship, '');
     }
-    x.prev_shipment = old; x.shipment_no = ship; x.updatedAt = now;
+    x.prev_shipment = old; x.shipment_no = ship; x.updatedAt = now; x.updatedBy = actor();
   });
   persist(); renderLog();
 }
@@ -1673,6 +1696,7 @@ function validEntry(e){
 function mergeEntries(list){
   const ids = new Set(entries.map(e => e.id)), keys = new Set(entries.map(entryKey));
   const fresh = []; let dup = 0;
+  list = list.map(cleanRec).filter(Boolean);
   list.forEach(e => {
     const k = entryKey(e);
     if (ids.has(e.id) || keys.has(k)){ dup++; return; }
@@ -1693,12 +1717,10 @@ function importFile(input){
         if (!Array.isArray(src)) throw new Error('That file is not a valid backup.');
         list = src.filter(validEntry); bad = src.length - list.length;
         if (!Array.isArray(d)){
-          if (Array.isArray(d.breaks) && !breaks.length) breaks = d.breaks;
+          if (Array.isArray(d.breaks) && !breaks.length) breaks = cleanBreaks(d.breaks);
           if (Array.isArray(d.roster)) addRosterNames(d.roster.filter(x=>typeof x==='string'));
-          if (Array.isArray(d.queue)){ const have = new Set(queue.map(q=>q.id)); d.queue.filter(q=>q && q.id && Array.isArray(q.lines) && !have.has(q.id)).forEach(q=>queue.push(q)); }
-          if (d.settings && d.settings.rates){ rates = Object.assign({}, DEFAULT_RATES, d.settings.rates); if (d.settings.minMin > 0) minTargetMin = d.settings.minMin; }
-          if (d.settings && d.settings.vrates){ vrates = Object.assign({}, DEFAULT_VRATES, d.settings.vrates); if (d.settings.minVal > 0) minValMin = d.settings.minVal; }
-          if (d.settings && d.settings.workHrs > 0){ workHrs = d.settings.workHrs; document.getElementById('p-work').value = workHrs; }
+          if (Array.isArray(d.queue)){ const have = new Set(queue.map(q=>q.id)); d.queue.map(cleanRec).filter(q=>q && q.lines.length && !have.has(q.id)).forEach(q=>queue.push(q)); }
+          if (d.settings){ const cs = normCfg('settings', cleanCfg('settings', d.settings)); if (cs){ setCfg('settings', cs); document.getElementById('p-work').value = workHrs; } }
         }
       } else ({list, bad} = csvToEntries(text));
       const {add, dup} = mergeEntries(list);
@@ -1713,19 +1735,85 @@ function importFile(input){
   r.readAsText(f);
 }
 
-/* ---------- CLOUD SYNC (Supabase RPC, access-code gated) ---------- */
-const SB_DEFAULT = {url:'https://qmmoifmkqrmusvbsnivb.supabase.co', key:'sb_publishable__Ep8wK97QO47Mgjh2RoJbw_8mqE0JHY', code:''};   // always connected: no access code is asked for; code is only the (unused) argument the RPCs expect
-const KEY_SB = 'pick_sb_cfg_v1', KEY_SNAP = 'pick_sync_snap_v1', SYNC_EVERY = 5000, OVERLAP = 10000, CHUNK = 150;
+/* ---------- DATA SAFETY: everything that arrives from the server or from a file is cleaned first ---------- */
+const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const REC_TYPES = ['SHIPMENT', 'STO'];
+const sStr = (v, n = 200) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
+const sNum = v => { const n = Number(v); return isFinite(n) ? n : 0; };
+const cleanBreaks = a => (Array.isArray(a) ? a : []).slice(0, 40).map(b => ({
+  name: sStr(b && b.name, 40) || 'Break',
+  s: /^\d{2}:\d{2}(:\d{2})?$/.test(b && b.s) ? b.s : '',
+  e: /^\d{2}:\d{2}(:\d{2})?$/.test(b && b.e) ? b.e : ''
+})).filter(b => b.s && b.e);
+function cleanRec(o){
+  if (!o || typeof o !== 'object' || Array.isArray(o) || !ID_RE.test(String(o.id))) return null;
+  const out = {};
+  Object.keys(o).forEach(k => {
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(k)) return;
+    const v = o[k];
+    if (k === 'lines') out.lines = (Array.isArray(v) ? v : []).slice(0, 60).map(l => ({ so: sStr(l && l.so, 60), truck: TRUCKS.includes(l && l.truck) ? l.truck : '4W', qty: sNum(l && l.qty) }));
+    else if (k === 'type') out.type = REC_TYPES.includes(v) ? v : 'SHIPMENT';
+    else if (typeof v === 'string') out[k] = sStr(v);
+    else if (typeof v === 'number') out[k] = isFinite(v) ? v : null;
+    else if (v === null || typeof v === 'boolean') out[k] = v;
+  });
+  out.id = String(o.id);
+  if (!Array.isArray(out.lines)) out.lines = [];
+  return out;
+}
+function cleanCfg(key, d){
+  if (key === 'roster') return Array.isArray(d) ? [...new Set(d.map(x => cleanName(sStr(x, 60))).filter(Boolean))].slice(0, 500) : null;
+  if (key === 'breaks') return Array.isArray(d) ? cleanBreaks(d) : null;
+  if (key === 'settings'){
+    if (!d || typeof d !== 'object') return null;
+    const nm = (o, keys) => { const out = {}; keys.forEach(k => { const n = Number(o && o[k]); if (n > 0 && isFinite(n)) out[k] = n; }); return out; };
+    const s = { rates: nm(d.rates, TRUCKS), vrates: nm(d.vrates, TRUCKS) };
+    ['minMin', 'workHrs', 'minVal'].forEach(k => { const n = Number(d[k]); if (n > 0 && isFinite(n)) s[k] = n; });
+    return s;
+  }
+  return null;
+}
+function normCfg(key, d){
+  if (d == null) return null;
+  if (key !== 'settings') return d;
+  return { rates: Object.assign({}, DEFAULT_RATES, d.rates), minMin: d.minMin > 0 ? d.minMin : DEFAULT_MIN, workHrs: d.workHrs > 0 ? d.workHrs : DEFAULT_WORK_HRS,
+           vrates: Object.assign({}, DEFAULT_VRATES, d.vrates), minVal: d.minVal > 0 ? d.minVal : DEFAULT_VMIN };
+}
+function setCfg(key, d){
+  if (key === 'roster') roster = d.slice();
+  else if (key === 'breaks') breaks = d;
+  else if (key === 'settings'){ rates = Object.assign({}, DEFAULT_RATES, d.rates); minTargetMin = d.minMin; workHrs = d.workHrs; vrates = Object.assign({}, DEFAULT_VRATES, d.vrates); minValMin = d.minVal; }
+}
+
+/* ---------- CLOUD SYNC v2 (Supabase RPC; supervisor actions checked on the server) ---------- */
+const SB_DEFAULT = {url:'https://qmmoifmkqrmusvbsnivb.supabase.co', key:'sb_publishable__Ep8wK97QO47Mgjh2RoJbw_8mqE0JHY', code:''};
+const KEY_SB = 'pick_sb_cfg_v1', KEY_SNAP = 'pick_sync_snap_v1', KEY_MIG = 'pick_migrated_v1';
+const SYNC_FAST = 5000, SYNC_SLOW = 25000, OVERLAP = 10000, CHUNK = 150;      // poll every 5 s, or every 25 s while the Realtime socket is healthy
+const OFFLINE_MAX_PENDING = 60, OFFLINE_MAX_MIN = 20, CACHE_MAX_DAYS = 30;     // work continues offline until this many unsynced changes / minutes
 let sbCfg = Object.assign({}, SB_DEFAULT);
-let snap = {cursor:null, entries:{}, queue:{}, config:{}};   // memory only: what Supabase last confirmed
-const KEY_MIG = 'pick_migrated_v1';
-let loaded = false, fails = 0;
+let snap = {cursor:null, entries:{}, queue:{}, config:{}};   // signature of what Supabase last confirmed
+let meta = {entry:{}, queue:{}, config:{}};                   // id -> {rev, base}: server revision + the JSON we last agreed on (for merging)
+let loaded = false, adopted = false, fails = 0, offlineSince = null, migTried = false, idbOk = true;
 let syncBusy = false, syncAgain = false, pushTimer = null, needRender = false, syncSt = {ok:null, msg:'', at:null};
+let dirty = true, pendCount = 0, lastFull = 0;
 const sbOn = () => !!(sbCfg.url && sbCfg.key);
 const canon = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v)) ? Object.keys(v).sort().reduce((a, x) => (a[x] = v[x], a), {}) : v);
-const sig = o => { const t = canon(o); return hashStr(t) + '.' + t.length; };
+const hash53 = s => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
+const sig = o => { const t = canon(o); return hash53(t) + '.' + t.length; };
+const sigOld = o => { const t = canon(o); return hashStr(t) + '.' + t.length; };   // legacy signature, only for records an older version left in this browser
 const cfgNow = () => ({roster, breaks, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin}});
-function schedulePush(){ clearTimeout(pushTimer); pushTimer = setTimeout(()=>syncNow(), 100); }
+const getList = k => k === 'entry' ? entries : queue;
+const setList = (k, v) => { if (k === 'entry') entries = v; else queue = v; };
+const getMap = k => k === 'entry' ? snap.entries : snap.queue;
+const revOf = (kind, id) => (meta[kind][id] && meta[kind][id].rev) || 0;
+const setMeta = (kind, id, rev, base) => { meta[kind][id] = {rev, base}; };
+const dropMeta = (kind, id) => { delete meta[kind][id]; };
+const baseOf = (kind, id) => { try { return JSON.parse((meta[kind][id] || {}).base || 'null'); } catch(e){ return null; } };
+function schedulePush(){ dirty = true; clearTimeout(pushTimer); pushTimer = setTimeout(()=>syncNow(), 100); cacheSave(); }
+
+/* ----- supervisor session (token comes from the server after the password is checked there) ----- */
+let supTok = null, supExp = 0, needSup = false, supAsked = false, supSkipUntil = 0;
+const supValid = () => !!supTok && Date.now() < supExp - 5000;
 
 async function sbRpc(fn, args){
   const h = {'Content-Type':'application/json', apikey: sbCfg.key};
@@ -1736,13 +1824,13 @@ async function sbRpc(fn, args){
 }
 function renderSyncBtn(){
   const b = document.getElementById('cloudBtn'); if (!b) return;
-    const t = syncSt.at ? syncSt.at.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
+  const t = syncSt.at ? syncSt.at.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
   b.textContent = syncSt.ok === false ? '☁ ⚠ ' + syncSt.msg : syncSt.ok ? '☁ Synced ' + t : '☁ Syncing…';
   b.title = syncSt.msg || 'Cloud sync';
 }
 function setSync(ok, msg){
   syncSt = {ok, msg: msg || '', at: ok ? new Date() : syncSt.at}; renderSyncBtn();
-  }
+}
 function editing(){
   const a = document.activeElement;
   // only fields that a redraw would wipe; anything else keeps updating live
@@ -1774,81 +1862,192 @@ function cfgDiff(){
   });
   return out;
 }
-/* merge server rows into a local list. A local unsynced change (edit, create or delete) always wins; on the very first sync the server wins for rows both sides have. */
-function applyRows(rows, list, map, first){
+
+/* ----- three-way merge: fields I did not touch follow the server, fields I changed stay mine ----- */
+function merge3(base, local, server){
+  const out = {}, b = base || {};
+  new Set([...Object.keys(b), ...Object.keys(local), ...Object.keys(server)]).forEach(k=>{
+    const lc = canon(local[k]) !== canon(b[k]);
+    const v = lc ? local[k] : server[k];
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+function mergeCfg(key, base, local, server){
+  if (key === 'roster'){
+    const b = new Set(base || []), l = new Set(local);
+    const out = (server || []).filter(n => !(b.has(n) && !l.has(n)));   // keep the server's names unless I removed them
+    local.forEach(n => { if (!b.has(n) && !out.includes(n)) out.push(n); });   // add the names I added
+    return out.sort((x, y) => x.localeCompare(y));
+  }
+  if (key === 'settings') return normCfg('settings', merge3(base, local, server));
+  return local;   // break windows: my version wins
+}
+
+/* ----- apply what the server sent ----- */
+function applyRows(rows, kind, first, reconcile){
+  const map = getMap(kind);
+  const idx = new Map(getList(kind).map(o=>[o.id, o]));
   let changed = false;
-  const idx = new Map(list.map(o=>[o.id, o]));
   rows.forEach(r=>{
     const local = idx.get(r.id), known = map[r.id] !== undefined;
-    if (local ? (known ? map[r.id] !== sig(local) : !first) : known) return;
-    if (r.deleted){ if (local){ idx.delete(r.id); changed = true; } delete map[r.id]; return; }
-    const g = sig(r.data);
+    if (local ? (known ? map[r.id] !== sig(local) : !first) : known) return;   // my unsynced change wins here and is merged when it is pushed
+    if (r.deleted){ if (local){ idx.delete(r.id); changed = true; } delete map[r.id]; dropMeta(kind, r.id); return; }
+    const d = cleanRec(r.data); if (!d) return;
+    const g = sig(d);
     if (!local || sig(local) !== g) changed = true;
-    idx.set(r.id, r.data); map[r.id] = g;
+    idx.set(r.id, d); map[r.id] = g; setMeta(kind, r.id, r.rev, JSON.stringify(d));
   });
-  return {list:[...idx.values()], changed};
+  if (first && reconcile){   // full pull: drop synced records the server no longer has (deleted, archived or purged while this device was away)
+    const onServer = new Set(rows.map(r=>r.id));
+    [...idx.values()].forEach(o=>{ if (map[o.id] !== undefined && !onServer.has(o.id) && map[o.id] === sig(o)){ idx.delete(o.id); delete map[o.id]; dropMeta(kind, o.id); changed = true; } });
+  }
+  setList(kind, [...idx.values()]);
+  return changed;
 }
 function applyConfig(rows){
   let changed = false;
   rows.forEach(r=>{
-    const loc = cfgNow()[r.key]; if (loc === undefined) return;
-    const cur = snap.config[r.key];
-    if (cur !== undefined && cur !== sig(loc)) return;   // local unsynced change wins
-    if (sig(loc) !== sig(r.data)) changed = true;
-    if (r.key === 'roster' && Array.isArray(r.data)) roster = r.data.slice();
-    else if (r.key === 'breaks' && Array.isArray(r.data)) breaks = r.data;
-    else if (r.key === 'settings' && r.data){
-      rates = Object.assign({}, DEFAULT_RATES, r.data.rates || {});
-      if (r.data.minMin > 0) minTargetMin = r.data.minMin;
-      if (r.data.workHrs > 0) workHrs = r.data.workHrs;
-      vrates = Object.assign({}, DEFAULT_VRATES, r.data.vrates || {});
-      if (r.data.minVal > 0) minValMin = r.data.minVal;
-    }
-    snap.config[r.key] = sig(cfgNow()[r.key]);
+    const key = r.id, loc = cfgNow()[key]; if (loc === undefined || r.deleted) return;
+    const cur = snap.config[key];
+    if (cur !== undefined && cur !== sig(loc)) return;   // my unsynced change wins
+    const d = normCfg(key, cleanCfg(key, r.data)); if (d == null) return;
+    if (sig(loc) !== sig(d)) changed = true;
+    setCfg(key, d);
+    const now = cfgNow()[key];
+    snap.config[key] = sig(now); setMeta('config', key, r.rev, JSON.stringify(now));
   });
   return changed;
 }
-async function pushDiff(){
-  const e = rowsDiff(entries, snap.entries), q = rowsDiff(queue, snap.queue), c = cfgDiff();
-  const strip = r => ({id:r.id, data:r.data, deleted:r.deleted});
-  const mark = (rows, map) => rows.forEach(r=>{ if (r.deleted) delete map[r.id]; else map[r.id] = r.g; });
-  for (let i = 0; i < e.length || i < q.length; i += CHUNK){
-    const ce = e.slice(i, i + CHUNK), cq = q.slice(i, i + CHUNK);
-    await sbRpc('wops_pick_push_open', {p_entries:ce.map(strip), p_queue:cq.map(strip), p_config:[]});
-    mark(ce, snap.entries); mark(cq, snap.queue);
-  }
-  if (c.length){
-    await sbRpc('wops_pick_push_open', {p_entries:[], p_queue:[], p_config:c.map(x=>({key:x.key, data:x.data}))});
-    c.forEach(x=>{ snap.config[x.key] = x.g; });
-  }
-  return e.length + q.length + c.length;
+
+/* ----- push my changes ----- */
+function markApplied(r, rev){
+  if (r.kind === 'config'){ snap.config[r.id] = r.g; setMeta('config', r.id, rev, r.sent); return; }
+  const map = getMap(r.kind);
+  if (r.deleted){ delete map[r.id]; dropMeta(r.kind, r.id); }
+  else { map[r.id] = r.g; setMeta(r.kind, r.id, rev, r.sent); }
 }
-async function syncNow(){
+function resolveConflict(r, cf){   // somebody else changed this record since I last synced it; true = the screen needs a redraw
+  const kind = r.kind, id = r.id;
+  if (kind === 'config'){
+    const loc = cfgNow()[id], srv = normCfg(id, cleanCfg(id, cf.data));
+    if (srv == null){ setMeta('config', id, cf.rev, '{}'); delete snap.config[id]; return false; }
+    setCfg(id, mergeCfg(id, baseOf('config', id), loc, srv));
+    snap.config[id] = sig(srv); setMeta('config', id, cf.rev, JSON.stringify(srv));
+    return true;
+  }
+  const list = getList(kind), map = getMap(kind);
+  if (r.deleted){                                   // I deleted it
+    if (cf.deleted){ delete map[id]; dropMeta(kind, id); }
+    else setMeta(kind, id, cf.rev, '{}');           // my delete stands; retry on the server's revision
+    return false;
+  }
+  const li = list.findIndex(o=>o.id === id); if (li < 0) return false;   // I deleted it meanwhile: the next round sends that
+  if (cf.deleted){ setMeta(kind, id, cf.rev, '{}'); delete map[id]; return false; }   // deleted elsewhere, but I changed it: my version comes back
+  const srv = cleanRec(cf.data);
+  if (!srv){ setMeta(kind, id, cf.rev, '{}'); delete map[id]; return false; }
+  const merged = cleanRec(merge3(baseOf(kind, id), list[li], srv)) || srv;
+  list[li] = merged;
+  map[id] = sig(srv); setMeta(kind, id, cf.rev, JSON.stringify(srv));
+  return true;
+}
+async function pushDiff(){
+  let applied = 0, touched = false, left = 0;
+  for (let round = 0; round < 4; round++){
+    const rows = [];
+    rowsDiff(entries, snap.entries).forEach(r=>rows.push({kind:'entry', id:r.id, data:r.data, deleted:r.deleted, g:r.g}));
+    rowsDiff(queue, snap.queue).forEach(r=>rows.push({kind:'queue', id:r.id, data:r.data, deleted:r.deleted, g:r.g}));
+    cfgDiff().forEach(x=>rows.push({kind:'config', id:x.key, data:x.data, deleted:false, g:x.g}));
+    left = 0; if (!rows.length) break;
+    rows.forEach(r=>{ r.sent = JSON.stringify(r.data); r.base_rev = revOf(r.kind, r.id); });
+    let conflicts = 0, denied = 0;
+    for (let i = 0; i < rows.length; i += CHUNK){
+      const chunk = rows.slice(i, i + CHUNK), by = new Map(chunk.map(r=>[r.kind + '|' + r.id, r]));
+      const res = await sbRpc('wops_pick_push_v2', {
+        p_rows: chunk.map(r=>({kind:r.kind, id:r.id, data:JSON.parse(r.sent), deleted:r.deleted, base_rev:r.base_rev})),
+        p_token: supValid() ? supTok : null, p_actor: actor()
+      });
+      (res.applied || []).forEach(a=>{ const r = by.get(a.kind + '|' + a.id); if (r){ applied++; markApplied(r, a.rev); } });
+      (res.conflicts || []).forEach(c=>{ const r = by.get(c.kind + '|' + c.id); if (r){ conflicts++; if (resolveConflict(r, c)) touched = true; } });
+      denied += (res.denied || []).length;
+    }
+    left = denied + conflicts;
+    if (denied) needSup = true;
+    if (!conflicts) break;
+  }
+  pendCount = left;
+  return {applied, touched};
+}
+
+/* ----- one-time carry-over from the old open (unprotected) tables ----- */
+async function migrateOld(){
+  if (migTried) return false; migTried = true;
+  let old; try { old = await sbRpc('wops_pick_pull_open', {p_since:null}); } catch(e){ return false; }   // already removed: nothing to carry over
+  let ch = false;
+  const have = {entry:new Set(entries.map(o=>o.id)), queue:new Set(queue.map(o=>o.id))};
+  [['entry', old.entries], ['queue', old.queue]].forEach(([kind, rows])=>{
+    (rows || []).forEach(r=>{
+      if (!r || r.deleted || have[kind].has(r.id)) return;
+      const d = cleanRec(r.data); if (!d) return;
+      getList(kind).push(d); have[kind].add(d.id); ch = true;
+    });
+  });
+  const cfg = {}; (old.config || []).forEach(r=>{ cfg[r.key] = r.data; });
+  ['roster', 'breaks'].forEach(k=>{
+    const d = cleanCfg(k, cfg[k]); const cur = cfgNow()[k];
+    if (d && d.length && !cur.length){ setCfg(k, d); ch = true; }
+  });
+  if (cfg.settings && isDefaultCfg('settings', cfgNow().settings)){
+    const d = normCfg('settings', cleanCfg('settings', cfg.settings)); if (d){ setCfg('settings', d); ch = true; }
+  }
+  if (ch){
+    entries.sort((x, y)=> new Date(y.loggedAt) - new Date(x.loggedAt));
+    queue.sort((x, y)=> new Date(x.addedAt || 0) - new Date(y.addedAt || 0));
+    dirty = true;
+  }
+  return ch;
+}
+
+async function syncNow(manual){
   if (!sbOn()) return;
   if (syncBusy){ syncAgain = true; return; }
-  if (navigator.onLine === false){ setSync(false, 'Offline — will retry'); updateLock(); return; }
+  if (navigator.onLine === false){ markOffline(); setSync(false, 'Offline — saved on this device'); updateLock(); return; }
   syncBusy = true;
   let touched = false;
   try {
     const first = snap.cursor == null, ms = Date.parse(snap.cursor);
     const since = (!first && !isNaN(ms)) ? new Date(ms - OVERLAP).toISOString() : null;
-    const res = await sbRpc('wops_pick_pull_open', {p_since:since});
-    const a = applyRows(res.entries || [], entries, snap.entries, first); entries = a.list;
-    if (a.changed) entries.sort((x, y)=> new Date(y.loggedAt) - new Date(x.loggedAt));
-    const b = applyRows(res.queue || [], queue, snap.queue, first); queue = b.list;
-    if (b.changed) queue.sort((x, y)=> new Date(x.addedAt || 0) - new Date(y.addedAt || 0));
-    const c = applyConfig(res.config || []);
-    touched = a.changed || b.changed || c;
+    const res = await sbRpc('wops_pick_pull_v2', {p_since:since});
+    const rows = res.rows || [], reconcile = !(first && res.empty);
+    const re = rows.filter(r=>r.kind === 'entry'), rq = rows.filter(r=>r.kind === 'queue'), rc = rows.filter(r=>r.kind === 'config');
+    const a = applyRows(re, 'entry', first, reconcile);
+    if (a) entries.sort((x, y)=> new Date(y.loggedAt) - new Date(x.loggedAt));
+    const b = applyRows(rq, 'queue', first, reconcile);
+    if (b) queue.sort((x, y)=> new Date(x.addedAt || 0) - new Date(y.addedAt || 0));
+    const c = applyConfig(rc);
+    touched = a || b || c;
     snap.cursor = res.now;
-    if (!loaded){ loaded = true; touched = adoptOldLocal(res) || touched; }
-    if (await pushDiff()) announce();   // tell the other devices right away
+    if (first && res.empty) touched = (await migrateOld()) || touched;
+    if (!adopted){ adopted = true; touched = adoptOldLocal({entries:re, queue:rq, config:rc.map(r=>({key:r.id, data:r.data}))}) || touched; if (touched) dirty = true; }
+    loaded = true;
+    if (dirty || manual === true || Date.now() - lastFull > 60000){
+      dirty = false; lastFull = Date.now();
+      try { const p = await pushDiff(); if (p.touched) touched = true; if (p.applied) announce(); }
+      catch(e){ dirty = true; throw e; }
+    }
     dropOldLocal();
-    fails = 0; setSync(true);
+    fails = 0; offlineSince = null; setSync(!needSup, needSup ? 'Supervisor login needed to save some changes' : '');
+    cacheSave();
+    if (needSup && !supAsked && !document.hidden && (manual === true || Date.now() > supSkipUntil)){
+      supAsked = true;
+      askPassFor(()=>{ supAsked = false; dirty = true; syncNow(); });
+      document.getElementById('pwErr').textContent = 'Session expired — enter the password to save your changes.';
+    }
   } catch(e){
-    fails++;
+    fails++; markOffline();
     const m = String((e && e.message) || e);
-    if (/access denied|could not find the function|does not exist/i.test(m)) setSync(false, 'Run supabase_open_sync.sql in Supabase');
-    else if (/fetch|network|load failed|abort|timed out/i.test(m)) setSync(false, 'Offline — will retry');
+    if (/access denied|could not find the function|does not exist/i.test(m)) setSync(false, 'Run the Supabase v2 setup SQL');
+    else if (/fetch|network|load failed|abort|timed out/i.test(m)) setSync(false, 'Offline — saved on this device');
     else setSync(false, m.slice(0, 70));
   } finally {
     syncBusy = false;
@@ -1857,25 +2056,66 @@ async function syncNow(){
     if (syncAgain){ syncAgain = false; schedulePush(); }
   }
 }
-const pending = () => loaded ? rowsDiff(entries, snap.entries).length + rowsDiff(queue, snap.queue).length + cfgDiff().length : 0;
+function pending(fresh){
+  if (!loaded) return 0;
+  if (fresh || dirty) pendCount = rowsDiff(entries, snap.entries).length + rowsDiff(queue, snap.queue).length + cfgDiff().length;
+  return pendCount;
+}
 
-/* ---------- CONNECTION LOCK: no work while records cannot reach Supabase ---------- */
-const locked = () => !loaded || navigator.onLine === false || fails >= 2;
+/* ---------- CONNECTION: keep working offline (saved on this device) until it gets risky ---------- */
+function markOffline(){ if (offlineSince == null) offlineSince = Date.now(); }
+function locked(){
+  if (!loaded) return true;                       // nothing on this device yet and no connection to get records
+  if (offlineSince == null) return false;
+  return pending() > OFFLINE_MAX_PENDING || Date.now() - offlineSince > OFFLINE_MAX_MIN * 60000;
+}
 function updateLock(){
-  const d = document.getElementById('lockDlg');
-  if (!locked()){ if (d.open) d.close(); return; }
-  const n = pending();
+  const d = document.getElementById('lockDlg'), bn = document.getElementById('offBanner');
+  const lk = locked(), n = pending();
+  if (bn){
+    const show = loaded && offlineSince != null && !lk;
+    bn.hidden = !show;
+    if (show) bn.textContent = `⚠ No connection to Supabase — ${n} change(s) ${idbOk ? 'are saved on this device and will upload automatically' : 'are NOT saved yet; keep this page open'} when it returns.`;
+  }
+  if (!lk){ if (d.open) d.close(); return; }
   document.getElementById('lockMsg').textContent = !loaded && !fails && navigator.onLine !== false
     ? 'Loading records from Supabase…'
-    : 'No connection to Supabase (' + (syncSt.msg || 'offline') + '). Work is paused and will resume automatically.';
-  document.getElementById('lockWarn').textContent = n ? `${n} change(s) are not saved yet. Keep this page open.` : '';
+    : loaded ? `Offline too long (${n} unsynced change(s)). Work is paused so nothing is lost and resumes automatically when the connection returns.`
+             : 'No connection to Supabase (' + (syncSt.msg || 'offline') + '). Work is paused and will resume automatically.';
+  document.getElementById('lockWarn').textContent = n ? (idbOk ? `${n} change(s) are saved on this device and will upload automatically.` : `${n} change(s) are not saved yet. Keep this page open.`) : '';
   if (!d.open) d.showModal();
+}
+
+/* ---------- ON-DEVICE CACHE (IndexedDB): records and unsynced changes survive a reload or a dead battery ---------- */
+let _db = null, cacheTimer = null, cacheAt = 0;
+const idb = () => _db || (_db = new Promise((res, rej)=>{ try { const r = indexedDB.open('wops_pick_cache', 1); r.onupgradeneeded = ()=>r.result.createObjectStore('kv'); r.onsuccess = ()=>res(r.result); r.onerror = ()=>rej(r.error); } catch(e){ rej(e); } }));
+const idbGet = k => idb().then(db=>new Promise((res, rej)=>{ const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = ()=>res(q.result); q.onerror = ()=>rej(q.error); }));
+const idbSet = (k, v) => idb().then(db=>new Promise((res, rej)=>{ const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ()=>res(); t.onerror = ()=>rej(t.error); t.onabort = ()=>rej(t.error); }));
+const stateObj = () => ({v:2, savedAt:Date.now(), entries, queue, roster, breaks, settings:cfgNow().settings, snap, meta});
+function cacheSave(){
+  if (cacheTimer || !loaded) return;
+  cacheTimer = setTimeout(()=>{ cacheTimer = null; cacheAt = Date.now(); idbSet('state', stateObj()).then(()=>{ idbOk = true; }, ()=>{ idbOk = false; }); }, Math.max(1500, 4000 - (Date.now() - cacheAt)));
+}
+function cacheFlush(){ if (!loaded) return; clearTimeout(cacheTimer); cacheTimer = null; cacheAt = Date.now(); idbSet('state', stateObj()).then(()=>{ idbOk = true; }, ()=>{ idbOk = false; }); }
+async function restoreCache(){
+  try {
+    const st = await Promise.race([idbGet('state'), new Promise(r=>setTimeout(()=>r(null), 2500))]);
+    if (!st || st.v !== 2 || !Array.isArray(st.entries)) return;
+    entries = st.entries; queue = Array.isArray(st.queue) ? st.queue : [];
+    if (Array.isArray(st.roster)) roster = st.roster;
+    if (Array.isArray(st.breaks)) breaks = st.breaks;
+    if (st.settings) setCfg('settings', normCfg('settings', st.settings));
+    snap = Object.assign({cursor:null, entries:{}, queue:{}, config:{}}, st.snap || {});
+    meta = Object.assign({entry:{}, queue:{}, config:{}}, st.meta || {});
+    if (Date.now() - (st.savedAt || 0) > CACHE_MAX_DAYS * 86400000) snap.cursor = null;   // too old to trust a delta: do a full pull
+    loaded = true; dirty = true;
+  } catch(e){ idbOk = false; }
 }
 
 /* ---------- ONE-TIME CLEAN-UP: records an older version left in this browser ---------- */
 let oldLocal = false;
 function adoptOldLocal(res){
-  const old = {entries:load(KEY_LOG, []), queue:load(KEY_Q, []), roster:load(KEY_PICK, []), breaks:load(KEY_BRK, []), settings:load(KEY_SET, null)};
+  const old = {entries:load(KEY_LOG, []).map(cleanRec).filter(Boolean), queue:load(KEY_Q, []).map(cleanRec).filter(Boolean), roster:load(KEY_PICK, []), breaks:cleanBreaks(load(KEY_BRK, [])), settings:load(KEY_SET, null)};
   const was = Object.assign({entries:{}, queue:{}, config:{}}, load(KEY_SNAP, null) || {});
   oldLocal = true;
   let changed = false;
@@ -1883,7 +2123,7 @@ function adoptOldLocal(res){
   const merge = (mine, list, map, rows) => {
     const server = new Set(rows.map(r=>r.id)), out = new Map(list.map(o=>[o.id, o]));
     mine.forEach(o=>{
-      const edited = map[o.id] !== undefined && map[o.id] !== sig(o) && out.has(o.id);
+      const edited = map[o.id] !== undefined && map[o.id] !== sigOld(o) && out.has(o.id);
       if (edited || (map[o.id] === undefined && !server.has(o.id))){ out.set(o.id, o); changed = true; }
     });
     const have = new Set(mine.map(o=>o.id));
@@ -1893,7 +2133,7 @@ function adoptOldLocal(res){
   if (old.entries.length) entries = merge(old.entries, entries, was.entries, res.entries || []).sort((x, y)=> new Date(y.loggedAt) - new Date(x.loggedAt));
   if (old.queue.length) queue = merge(old.queue, queue, was.queue, res.queue || []);
   const onServer = new Set((res.config || []).map(r=>r.key));
-  const mine = k => old[k] && (!onServer.has(k) || (was.config[k] !== undefined && was.config[k] !== sig(old[k])));
+  const mine = k => old[k] && (!onServer.has(k) || (was.config[k] !== undefined && was.config[k] !== sigOld(old[k])));
   if (old.roster.length && mine('roster')){ roster = old.roster; changed = true; }
   if (old.breaks.length && mine('breaks')){ breaks = old.breaks; changed = true; }
   if (mine('settings')){
@@ -1910,16 +2150,18 @@ function dropOldLocal(){   // runs only after a successful upload
   oldLocal = false;
 }
 
+
 /* ---------- REALTIME: devices ping each other over Supabase Realtime, then pull ---------- */
 const RT_TOPIC = 'realtime:wops_pick';
-let rt = null, rtRef = 0, rtReady = false, rtWait = 1000;
+let rt = null, rtRef = 0, rtReady = false, rtWait = 1000, rtLast = 0;
 const rtSend = (topic, event, payload) => { if (rt && rt.readyState === 1) rt.send(JSON.stringify({topic, event, payload, ref:String(++rtRef), join_ref:topic === RT_TOPIC ? '1' : null})); };
 function announce(){ if (rtReady) rtSend(RT_TOPIC, 'broadcast', {type:'broadcast', event:'changed', payload:{}}); }
 function rtConnect(){
   try { rt = new WebSocket(sbCfg.url.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(sbCfg.key) + '&vsn=1.0.0'); }
   catch(e){ return; }   // the 5-second check still keeps records current
-  rt.onopen = ()=>{ rtRef = 0; rtSend(RT_TOPIC, 'phx_join', {config:{broadcast:{self:false, ack:false}, presence:{key:''}, private:false}}); };
+  rt.onopen = ()=>{ rtLast = Date.now(); rtRef = 0; rtSend(RT_TOPIC, 'phx_join', {config:{broadcast:{self:false, ack:false}, presence:{key:''}, private:false}}); };
   rt.onmessage = ev=>{
+    rtLast = Date.now();
     let m; try { m = JSON.parse(ev.data); } catch(e){ return; }
     if (m.topic !== RT_TOPIC) return;
     if (m.event === 'phx_reply' && m.payload && m.payload.status === 'ok'){ rtReady = true; rtWait = 1000; syncNow(); }
@@ -1927,25 +2169,33 @@ function rtConnect(){
   };
   rt.onclose = ()=>{ rtReady = false; setTimeout(rtConnect, rtWait); rtWait = Math.min(rtWait * 2, 30000); };
 }
-setInterval(()=>rtSend('phoenix', 'heartbeat', {}), 25000);
-
-setInterval(()=>{ if (document.hidden) return; if (needRender) refreshAll(); syncNow(); }, SYNC_EVERY);
-document.addEventListener('visibilitychange', ()=>{ syncNow(); });
+setInterval(()=>{   // heartbeat; a socket that has gone silent is closed so it reconnects (and polling speeds up again)
+  rtSend('phoenix', 'heartbeat', {});
+  if (rt && rt.readyState === 1 && Date.now() - rtLast > 70000){ try { rt.close(); } catch(e){} }
+}, 25000);
+function pollLoop(){
+  setTimeout(()=>{ try { if (!document.hidden){ if (needRender) refreshAll(); syncNow(); } } catch(e){} pollLoop(); }, rtReady ? SYNC_SLOW : SYNC_FAST);
+}
+document.addEventListener('visibilitychange', ()=>{ if (document.hidden) cacheFlush(); else syncNow(); });
+window.addEventListener('pagehide', cacheFlush);
 document.addEventListener('focusout', ()=>setTimeout(()=>{ if (needRender) refreshAll(); }, 0));
-window.addEventListener('beforeunload', e=>{ if (pending()){ e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e=>{ cacheFlush(); if (!idbOk && pending(true)){ e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('online', ()=>syncNow());
-window.addEventListener('offline', ()=>{ setSync(false, 'Offline — will retry'); updateLock(); });
+window.addEventListener('offline', ()=>{ markOffline(); setSync(false, 'Offline — saved on this device'); updateLock(); });
 
-colInit(); foldInit();
-document.getElementById('f-start').addEventListener('input', preview);
-document.getElementById('f-start').value = toLocalInput(new Date());
-applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
-{ const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
-document.getElementById('p-work').value = workHrs;
-fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn();
-{ const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
-updateLock(); syncNow(); rtConnect();
-setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
+(async function boot(){
+  await restoreCache();
+  colInit(); foldInit();
+  document.getElementById('f-start').addEventListener('input', preview);
+  document.getElementById('f-start').value = toLocalInput(new Date());
+  applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
+  { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
+  document.getElementById('p-work').value = workHrs;
+  fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
+  { const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
+  updateLock(); syncNow(); rtConnect(); pollLoop();
+  setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
+})();
 </script>
 </body>
 </html>
