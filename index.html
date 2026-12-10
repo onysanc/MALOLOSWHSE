@@ -208,7 +208,7 @@
 <div class="wrap">
   <div class="top">
     <h1>WOPS - WAREHOUSE OPERATIONS</h1>
-    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="cloudBtn" onclick="syncNow(true)" title="Supabase cloud sync (always on)">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
+    <div class="row" style="align-items:center"><button class="big csv" onclick="guard(exportCSV)" title="Password required">🔒 ⬇ Export CSV</button><button class="big csv" onclick="guard(()=>document.getElementById('imp').click())" title="Load a previous log (CSV from Export CSV, or JSON backup)">🔒 ⬆ Import</button><button class="big csv" id="cloudBtn" onclick="syncNow()" title="Supabase live records — click to refresh">☁ Connecting…</button><select id="themeSel" onchange="applyTheme(this.value)" aria-label="Theme" title="Theme"><option value="belize">Belize</option><option value="deep">Belize Deep</option><option value="hcb">High Contrast Black</option><option value="hcw">High Contrast White</option></select><button class="pri big" onclick="openEntry()">＋ New entry</button></div>
   </div>
   <div>
   <div class="tabs" role="tablist">
@@ -351,7 +351,7 @@
 
   <!-- LOG -->
   <div class="card pane" data-pane="log">
-  <p class="note" style="margin:0 0 10px">Records are saved in this browser (localStorage). Use Export to keep a copy — clearing browser data will erase the log. Use ⬆ Import to load a previous log (CSV from Export CSV, or a JSON backup).</p>
+  <p class="note" style="margin:0 0 10px">Records are stored in Supabase and update on every device. Nothing is saved in this browser. Use Export or Backup for your own copy.</p>
     <div class="chips" id="lfilt" style="margin-bottom:10px"></div>
     <div class="row" style="justify-content:flex-end;margin-bottom:10px">
       <input id="q" placeholder="Search shipment / reference / SO / DR / picker" oninput="renderLog()" style="width:230px">
@@ -379,6 +379,15 @@
   </div>
   </div>
 </div>
+
+<!-- CONNECTION LOCK -->
+<dialog id="lockDlg" style="width:360px;max-width:calc(100vw - 24px)">
+  <div class="dlg-body" style="text-align:center">
+    <p id="lockMsg" role="status" tabindex="-1" autofocus style="margin:0 0 8px">Loading records from Supabase…</p>
+    <p id="lockWarn" class="note" style="margin:0 0 12px;color:var(--rose)"></p>
+    <button onclick="location.reload()">Reload</button>
+  </div>
+</dialog>
 
 <!-- PASSWORD DIALOG -->
 <dialog id="pwDlg" style="width:340px;max-width:calc(100vw - 24px)">
@@ -457,15 +466,15 @@ const TRUCKS = ['AUV','4W','6W','10W','20F','40','40F','STO'];
 const KEY_Q = 'pick_queue_v1', KEY_PICK = 'pick_roster_v1';
 const KEY_LOG = 'pick_target_log_v1', KEY_BRK = 'pick_target_breaks_v1', KEY_SET = 'pick_target_settings_v1';
 
-let entries = load(KEY_LOG, []);
-let breaks = load(KEY_BRK, []);
-let queue = load(KEY_Q, []);
-let roster = load(KEY_PICK, []);
+let entries = [];
+let breaks = [];
+let queue = [];
+let roster = [];
 const DEFAULT_RATES = {AUV:180,'4W':180,'6W':110,'10W':110,'20F':110,'40':110,'40F':110,STO:480};
 const DEFAULT_MIN = 15;
 const DEFAULT_VRATES = {AUV:360,'4W':360,'6W':220,'10W':220,'20F':220,'40':220,'40F':220,STO:960};   // validation target qty/hr (adjust in the Target rates tab)
 const DEFAULT_VMIN = 10;
-const _set = load(KEY_SET, null) || {};
+const _set = {};
 let rates = Object.assign({}, DEFAULT_RATES, _set.rates || {});
 if (rates.STO === 350) rates.STO = 480;   // migrate old saved default
 let minTargetMin = _set.minMin > 0 ? _set.minMin : DEFAULT_MIN;
@@ -476,11 +485,7 @@ let workHrs = _set.workHrs > 0 ? _set.workHrs : DEFAULT_WORK_HRS;
 let lines = [{so:'', truck:'4W', qty:0}];
 
 function load(k, d){ try { return JSON.parse(localStorage.getItem(k)) || d; } catch(e){ return d; } }
-function persist(){ saveLocal(); schedulePush(); }
-function saveLocal(){
-  try { localStorage.setItem(KEY_LOG, JSON.stringify(entries)); localStorage.setItem(KEY_BRK, JSON.stringify(breaks)); localStorage.setItem(KEY_Q, JSON.stringify(queue)); localStorage.setItem(KEY_PICK, JSON.stringify(roster)); localStorage.setItem(KEY_SET, JSON.stringify({rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin})); }
-  catch(e){ alert('Could not save to browser storage — export your log manually.'); }
-}
+function persist(){ schedulePush(); }   // records live in Supabase only
 
 const pad = n => String(n).padStart(2,'0');
 const fmt = n => Math.round(n).toLocaleString();
@@ -1667,24 +1672,22 @@ function importFile(input){
 
 /* ---------- CLOUD SYNC (Supabase RPC, access-code gated) ---------- */
 const SB_DEFAULT = {url:'https://qmmoifmkqrmusvbsnivb.supabase.co', key:'sb_publishable__Ep8wK97QO47Mgjh2RoJbw_8mqE0JHY', code:''};   // always connected: no access code is asked for; code is only the (unused) argument the RPCs expect
-const KEY_SB = 'pick_sb_cfg_v1', KEY_SNAP = 'pick_sync_snap_v1', SYNC_EVERY = 15000, OVERLAP = 10000, CHUNK = 150;
+const KEY_SB = 'pick_sb_cfg_v1', KEY_SNAP = 'pick_sync_snap_v1', SYNC_EVERY = 5000, OVERLAP = 10000, CHUNK = 150;
 let sbCfg = Object.assign({}, SB_DEFAULT);
-let snap = Object.assign({cursor:null, entries:{}, queue:{}, config:{}}, load(KEY_SNAP, null) || {});
+let snap = {cursor:null, entries:{}, queue:{}, config:{}};   // memory only: what Supabase last confirmed
 const KEY_MIG = 'pick_migrated_v1';
-let forceCfg = false;   // true during "Upload ALL local data": also push default-valued config
-let syncBusy = false, syncAgain = false, syncPaused = false, pushTimer = null, needRender = false, syncSt = {ok:null, msg:'', at:null};
+let loaded = false, fails = 0;
+let syncBusy = false, syncAgain = false, pushTimer = null, needRender = false, syncSt = {ok:null, msg:'', at:null};
 const sbOn = () => !!(sbCfg.url && sbCfg.key);
 const canon = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v)) ? Object.keys(v).sort().reduce((a, x) => (a[x] = v[x], a), {}) : v);
 const sig = o => { const t = canon(o); return hashStr(t) + '.' + t.length; };
 const cfgNow = () => ({roster, breaks, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin}});
-const saveSnap = () => { try { localStorage.setItem(KEY_SNAP, JSON.stringify(snap)); } catch(e){} };
-const saveCfg = () => { try { localStorage.setItem(KEY_SB, JSON.stringify(sbCfg)); } catch(e){} };
-function schedulePush(){ if (!sbOn()) return; clearTimeout(pushTimer); pushTimer = setTimeout(()=>syncNow(), 800); }
+function schedulePush(){ clearTimeout(pushTimer); pushTimer = setTimeout(()=>syncNow(), 100); }
 
 async function sbRpc(fn, args){
   const h = {'Content-Type':'application/json', apikey: sbCfg.key};
   if (/^eyJ/.test(sbCfg.key)) h.Authorization = 'Bearer ' + sbCfg.key;   // legacy JWT keys; publishable keys use apikey only
-  const r = await fetch(sbCfg.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', headers:h, body:JSON.stringify(args)});
+  const r = await fetch(sbCfg.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', headers:h, body:JSON.stringify(args), signal:AbortSignal.timeout(20000)});
   if (!r.ok){ let m = ''; try { m = (await r.json()).message || ''; } catch(e){} throw new Error(m || ('HTTP ' + r.status)); }
   return r.json();
 }
@@ -1699,7 +1702,8 @@ function setSync(ok, msg){
   }
 function editing(){
   const a = document.activeElement;
-  return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest('#valq, #queue, .pane'));
+  // only fields that a redraw would wipe; anything else keeps updating live
+  return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox' && a.closest('#valq, #queue, #rate-grid, #p-work'));
 }
 function refreshAll(){
   if (editing()){ needRender = true; return; }   // do not wipe a field someone is typing in; retry on the next cycle
@@ -1722,7 +1726,7 @@ function cfgDiff(){
   Object.keys(c).forEach(k=>{
     const g = sig(c[k]);
     if (snap.config[k] === g) return;
-    if (snap.config[k] === undefined && isDefaultCfg(k, c[k]) && !forceCfg) return;   // never push untouched defaults over a configured server
+    if (snap.config[k] === undefined && isDefaultCfg(k, c[k])) return;   // never push untouched defaults over a configured server
     out.push({key:k, data:c[k], g});
   });
   return out;
@@ -1768,19 +1772,19 @@ async function pushDiff(){
   for (let i = 0; i < e.length || i < q.length; i += CHUNK){
     const ce = e.slice(i, i + CHUNK), cq = q.slice(i, i + CHUNK);
     await sbRpc('wops_pick_push_open', {p_entries:ce.map(strip), p_queue:cq.map(strip), p_config:[]});
-    mark(ce, snap.entries); mark(cq, snap.queue); saveSnap();
+    mark(ce, snap.entries); mark(cq, snap.queue);
   }
   if (c.length){
     await sbRpc('wops_pick_push_open', {p_entries:[], p_queue:[], p_config:c.map(x=>({key:x.key, data:x.data}))});
-    c.forEach(x=>{ snap.config[x.key] = x.g; }); saveSnap();
+    c.forEach(x=>{ snap.config[x.key] = x.g; });
   }
+  return e.length + q.length + c.length;
 }
-async function syncNow(manual){
+async function syncNow(){
   if (!sbOn()) return;
   if (syncBusy){ syncAgain = true; return; }
-  if (syncPaused && !manual) return;
-  if (navigator.onLine === false){ setSync(false, 'Offline — will retry'); return; }
-  syncBusy = true; if (manual) syncPaused = false;
+  if (navigator.onLine === false){ setSync(false, 'Offline — will retry'); updateLock(); return; }
+  syncBusy = true;
   let touched = false;
   try {
     const first = snap.cursor == null, ms = Date.parse(snap.cursor);
@@ -1792,58 +1796,102 @@ async function syncNow(manual){
     if (b.changed) queue.sort((x, y)=> new Date(x.addedAt || 0) - new Date(y.addedAt || 0));
     const c = applyConfig(res.config || []);
     touched = a.changed || b.changed || c;
-    snap.cursor = res.now; saveLocal(); saveSnap();
-    await pushDiff();
-    setSync(true);
+    snap.cursor = res.now;
+    if (!loaded){ loaded = true; touched = adoptOldLocal(res) || touched; }
+    if (await pushDiff()) announce();   // tell the other devices right away
+    dropOldLocal();
+    fails = 0; setSync(true);
   } catch(e){
+    fails++;
     const m = String((e && e.message) || e);
     if (/access denied|could not find the function|does not exist/i.test(m)) setSync(false, 'Run supabase_open_sync.sql in Supabase');
-    else if (/fetch|network|load failed/i.test(m)) setSync(false, 'Offline — will retry');
+    else if (/fetch|network|load failed|abort|timed out/i.test(m)) setSync(false, 'Offline — will retry');
     else setSync(false, m.slice(0, 70));
   } finally {
     syncBusy = false;
     if (touched) refreshAll();
+    updateLock();
     if (syncAgain){ syncAgain = false; schedulePush(); }
   }
 }
-/* one-click migration: browser (localStorage) -> Supabase tables, then verify against the server */
-async function migrateLocal(auto){
-  const msg = {};
-  if (!sbOn()) return;
-  if (!auto && !confirm(`Upload everything stored in this browser to the cloud tables?\n\n${entries.length} picking(s), ${queue.length} pending, ${roster.length} picker(s), ${breaks.length} break(s) + rates/settings.\n\nRecords already in the cloud are kept; if the same record exists on both sides the cloud copy is used.`)) return;
-  msg.textContent = 'Uploading…';
-  while (syncBusy) await new Promise(r => setTimeout(r, 300));
-  snap = {cursor:null, entries:{}, queue:{}, config:{}}; saveSnap(); syncPaused = false; forceCfg = true;
-  try { await syncNow(true); } finally { forceCfg = false; }
-  if (syncSt.ok !== true){ if (auto) return false; msg.textContent = 'Upload did not finish: ' + (syncSt.msg || 'unknown error') + '. Nothing is lost — fix the problem and press the button again.'; return; }
-  try {
-    const res = await sbRpc('wops_pick_pull_open', {p_since:null});
-    const se = new Set((res.entries || []).map(r => r.id)), sq = new Set((res.queue || []).map(r => r.id));
-    const missE = entries.filter(e => !se.has(e.id)).length, missQ = queue.filter(q => !sq.has(q.id)).length;
-    const keys = (res.config || []).map(c => c.key);
-    const missC = ['roster','breaks','settings'].filter(k => !keys.includes(k));
-    const ok = !missE && !missQ && !missC.length;
-    if (ok) try { localStorage.setItem(KEY_MIG, '1'); } catch(_){}
-    msg.textContent = (ok ? '✔ Verified. ' : '⚠ Check needed. ') +
-      `Cloud now holds ${se.size} picking(s), ${sq.size} pending, config: ${keys.join(', ') || 'none'}. This browser: ${entries.length} picking(s), ${queue.length} pending.` +
-      (missE || missQ || missC.length ? ` Missing in cloud: ${missE} picking(s), ${missQ} pending${missC.length ? ', config ' + missC.join(', ') : ''} — press the button again.` : '');
-  } catch(e){
-    if (auto) return false;
-    msg.textContent = 'Uploaded, but the verification read failed: ' + String((e && e.message) || e).slice(0, 80);
+const pending = () => loaded ? rowsDiff(entries, snap.entries).length + rowsDiff(queue, snap.queue).length + cfgDiff().length : 0;
+
+/* ---------- CONNECTION LOCK: no work while records cannot reach Supabase ---------- */
+const locked = () => !loaded || navigator.onLine === false || fails >= 2;
+function updateLock(){
+  const d = document.getElementById('lockDlg');
+  if (!locked()){ if (d.open) d.close(); return; }
+  const n = pending();
+  document.getElementById('lockMsg').textContent = !loaded && !fails && navigator.onLine !== false
+    ? 'Loading records from Supabase…'
+    : 'No connection to Supabase (' + (syncSt.msg || 'offline') + '). Work is paused and will resume automatically.';
+  document.getElementById('lockWarn').textContent = n ? `${n} change(s) are not saved yet. Keep this page open.` : '';
+  if (!d.open) d.showModal();
+}
+
+/* ---------- ONE-TIME CLEAN-UP: records an older version left in this browser ---------- */
+let oldLocal = false;
+function adoptOldLocal(res){
+  const old = {entries:load(KEY_LOG, []), queue:load(KEY_Q, []), roster:load(KEY_PICK, []), breaks:load(KEY_BRK, []), settings:load(KEY_SET, null)};
+  const was = Object.assign({entries:{}, queue:{}, config:{}}, load(KEY_SNAP, null) || {});
+  oldLocal = true;
+  let changed = false;
+  // upload only what never reached Supabase (new, edited or deleted while offline); otherwise Supabase wins
+  const merge = (mine, list, map, rows) => {
+    const server = new Set(rows.map(r=>r.id)), out = new Map(list.map(o=>[o.id, o]));
+    mine.forEach(o=>{
+      const edited = map[o.id] !== undefined && map[o.id] !== sig(o) && out.has(o.id);
+      if (edited || (map[o.id] === undefined && !server.has(o.id))){ out.set(o.id, o); changed = true; }
+    });
+    const have = new Set(mine.map(o=>o.id));
+    Object.keys(map).forEach(id=>{ if (!have.has(id) && out.delete(id)) changed = true; });
+    return [...out.values()];
+  };
+  if (old.entries.length) entries = merge(old.entries, entries, was.entries, res.entries || []).sort((x, y)=> new Date(y.loggedAt) - new Date(x.loggedAt));
+  if (old.queue.length) queue = merge(old.queue, queue, was.queue, res.queue || []);
+  const onServer = new Set((res.config || []).map(r=>r.key));
+  const mine = k => old[k] && (!onServer.has(k) || (was.config[k] !== undefined && was.config[k] !== sig(old[k])));
+  if (old.roster.length && mine('roster')){ roster = old.roster; changed = true; }
+  if (old.breaks.length && mine('breaks')){ breaks = old.breaks; changed = true; }
+  if (mine('settings')){
+    const v = old.settings;
+    rates = Object.assign({}, DEFAULT_RATES, v.rates || {}); vrates = Object.assign({}, DEFAULT_VRATES, v.vrates || {});
+    if (v.minMin > 0) minTargetMin = v.minMin; if (v.workHrs > 0) workHrs = v.workHrs; if (v.minVal > 0) minValMin = v.minVal;
+    changed = true;
   }
+  return changed;
 }
-/* always-on: first successful connection on a device uploads everything local automatically (retried until verified) */
-let autoMigBusy = false;
-async function autoMigrate(){
-  if (!sbOn() || autoMigBusy) return;
-  try { if (localStorage.getItem(KEY_MIG)) return; } catch(_){}
-  autoMigBusy = true;
-  try { await migrateLocal(true); } finally { autoMigBusy = false; }
+function dropOldLocal(){   // runs only after a successful upload
+  if (!oldLocal) return;
+  try { [KEY_LOG, KEY_BRK, KEY_Q, KEY_PICK, KEY_SET, KEY_SNAP, KEY_MIG, 'pick_sb_cfg_v1'].forEach(k=>localStorage.removeItem(k)); } catch(e){}
+  oldLocal = false;
 }
-setInterval(()=>{ if (!sbOn() || document.hidden) return; if (needRender) refreshAll(); syncNow().then(autoMigrate); }, SYNC_EVERY);
+
+/* ---------- REALTIME: devices ping each other over Supabase Realtime, then pull ---------- */
+const RT_TOPIC = 'realtime:wops_pick';
+let rt = null, rtRef = 0, rtReady = false, rtWait = 1000;
+const rtSend = (topic, event, payload) => { if (rt && rt.readyState === 1) rt.send(JSON.stringify({topic, event, payload, ref:String(++rtRef), join_ref:topic === RT_TOPIC ? '1' : null})); };
+function announce(){ if (rtReady) rtSend(RT_TOPIC, 'broadcast', {type:'broadcast', event:'changed', payload:{}}); }
+function rtConnect(){
+  try { rt = new WebSocket(sbCfg.url.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(sbCfg.key) + '&vsn=1.0.0'); }
+  catch(e){ return; }   // the 5-second check still keeps records current
+  rt.onopen = ()=>{ rtRef = 0; rtSend(RT_TOPIC, 'phx_join', {config:{broadcast:{self:false, ack:false}, presence:{key:''}, private:false}}); };
+  rt.onmessage = ev=>{
+    let m; try { m = JSON.parse(ev.data); } catch(e){ return; }
+    if (m.topic !== RT_TOPIC) return;
+    if (m.event === 'phx_reply' && m.payload && m.payload.status === 'ok'){ rtReady = true; rtWait = 1000; syncNow(); }
+    else if (m.event === 'broadcast') syncNow();
+  };
+  rt.onclose = ()=>{ rtReady = false; setTimeout(rtConnect, rtWait); rtWait = Math.min(rtWait * 2, 30000); };
+}
+setInterval(()=>rtSend('phoenix', 'heartbeat', {}), 25000);
+
+setInterval(()=>{ if (document.hidden) return; if (needRender) refreshAll(); syncNow(); }, SYNC_EVERY);
 document.addEventListener('visibilitychange', ()=>{ syncNow(); });
-window.addEventListener('pagehide', ()=>{ syncNow(); });
+document.addEventListener('focusout', ()=>setTimeout(()=>{ if (needRender) refreshAll(); }, 0));
+window.addEventListener('beforeunload', e=>{ if (pending()){ e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('online', ()=>syncNow());
+window.addEventListener('offline', ()=>{ setSync(false, 'Offline — will retry'); updateLock(); });
 
 colInit(); foldInit();
 document.getElementById('f-start').addEventListener('input', preview);
@@ -1851,7 +1899,9 @@ document.getElementById('f-start').value = toLocalInput(new Date());
 applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
 { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
 document.getElementById('p-work').value = workHrs;
-fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn(); if (sbOn()) syncNow().then(autoMigrate);
+fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn();
+{ const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
+updateLock(); syncNow(); rtConnect();
 setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
 </script>
 </body>
