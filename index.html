@@ -135,8 +135,16 @@
   .qbar>button{min-height:36px}
   .qbulk{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-left:auto;padding:8px 10px;background:var(--in);border:1px solid var(--line);border-radius:4px}
   .qsub{display:block;white-space:nowrap}
-  #qText{width:100%;min-height:200px;background:var(--in);color:var(--text);border:1px solid var(--inline);border-radius:4px;padding:8px;font:12px/1.5 ui-monospace,monospace;resize:vertical}
-  #qDlg{max-width:760px}
+  #qText{width:100%;height:96px;min-height:70px;background:var(--in);color:var(--text);border:2px dashed var(--acc);border-radius:4px;padding:8px;font:12px/1.5 ui-monospace,monospace;resize:vertical;white-space:pre;tab-size:14}
+  #qDlg{max-width:860px}
+  .qstep{display:flex;gap:8px;align-items:center;font-weight:700;font-size:13px;margin:0 0 6px}
+  .qstep i{font-style:normal;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--pri);color:var(--onpri);font-size:11px}
+  #qGrid{max-height:34vh;border:1px solid var(--inline)}
+  #qGrid table{border-color:var(--inline)}
+  #qGrid th,#qGrid td{border:1px solid var(--inline);padding:6px 8px;white-space:nowrap}
+  #qGrid tr.ex td{color:var(--mute);font-style:italic}
+  #qGrid tr.err td{background:var(--late)}
+  #qGrid td.miss{outline:2px solid var(--rose);outline-offset:-2px}
   .qpk{min-width:620px;margin:0 auto;text-align:left;display:grid;gap:4px}
   .qpk-in{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
   .qpk-in input{padding:4px 6px;font-size:12px;min-height:0}
@@ -451,8 +459,16 @@
 <dialog id="qDlg" aria-labelledby="qTitle">
   <div class="dlg-head"><h2 id="qTitle">Paste pending shipments</h2><button class="x" onclick="document.getElementById('qDlg').close()" aria-label="Close">✕</button></div>
   <div class="dlg-body">
-    <p class="note" style="margin:0 0 8px">Paste rows copied from Excel / SAP with columns in this order: <b>TYPE · SHIPMENT · DESTINATION/ROUTE · SO / DR · TRUCK TYPE · QTY</b>. A header row is optional. Each <b>SO / DR</b> becomes its own entry and its own unique reference — rows with the same SO / DR are combined, different SO / DR numbers are always separated (even within one shipment).</p>
-    <textarea id="qText" placeholder="STO&#9;2026112401&#9;CEBU&#9;4500012345&#9;STO&#9;320&#10;SHIPMENT&#9;8012345678&#9;DAVAO&#9;1234567890&#9;10W&#9;150" oninput="qPreview()"></textarea>
+    <div class="qstep"><i>1</i> Paste rows from Excel / SAP here (Ctrl+V)</div>
+    <textarea id="qText" wrap="off" aria-label="Paste rows here" placeholder="Click here, then paste…" oninput="qPreview()"></textarea>
+    <div class="qstep" style="margin-top:14px"><i>2</i> <span id="qGridTitle">Copy your columns in this order</span></div>
+    <div class="scroll" id="qGrid">
+      <table>
+        <thead><tr><th>Row</th><th>Type</th><th>Shipment</th><th>Destination / Route</th><th>SO / DR</th><th>Truck type</th><th>Qty</th><th>Check</th></tr></thead>
+        <tbody id="qRows"></tbody>
+      </table>
+    </div>
+    <p class="note" style="margin:8px 0 0">A header row is optional. Rows with the same SO / DR are combined; each different SO / DR becomes its own entry.</p>
     <p class="note" id="qMsg" style="min-height:16px;margin:8px 0"></p>
     <div class="row"><button class="pri" onclick="addPasted()">Add to pending</button><button onclick="document.getElementById('qDlg').close()">Cancel</button></div>
   </div>
@@ -905,44 +921,71 @@ function parseQueueText(text){
     Object.keys(m).forEach(k=>{ if (m[k] >= 0) map[k] = m[k]; });
     rows = rows.slice(1);
   }
-  const groups = new Map(), warn = new Set(); let bad = 0;
+  const groups = new Map(), warn = new Set(), seen = []; let bad = 0;
   rows.forEach(r=>{
     const g = k => String(r[map[k]] ?? '').trim();
     const ship = g('ship'), dest = g('dest').toUpperCase(), so = g('so'), tr = g('truck').toUpperCase();
     const qty = parseFloat(g('qty').replace(/,/g,''));
     let type = g('type').toUpperCase();
-    if (!ship || !dest || !(qty > 0)){ bad++; return; }
+    const row = {type, ship, dest, so, truck:tr, qty:g('qty'), missing:[], odd:[]};
+    seen.push(row);
+    if (!ship) row.missing.push('ship');
+    if (!dest) row.missing.push('dest');
+    if (!(qty > 0)) row.missing.push('qty');
+    if (row.missing.length){ bad++; return; }
     if (type !== 'STO' && type !== 'SHIPMENT') type = tr === 'STO' ? 'STO' : 'SHIPMENT';
     const truck = tr || (type === 'STO' ? 'STO' : '4W');
-    if (!DESTS.includes(dest)) warn.add('destination ' + dest);
-    if (!TRUCKS.includes(truck)) warn.add('truck ' + truck);
+    if (!DESTS.includes(dest)){ warn.add('destination ' + dest); row.odd.push('destination'); }
+    if (!TRUCKS.includes(truck)){ warn.add('truck ' + truck); row.odd.push('truck'); }
+    Object.assign(row, {type, truck});
     const key = type + '|' + dest + '|' + ship + '|' + so;
     if (!groups.has(key)) groups.set(key, {type, shipment_no:ship, dest, lines:[]});
-    groups.get(key).lines.push({so, truck, qty});
+    row.group = groups.get(key);
+    row.group.lines.push({so, truck, qty});
   });
-  return {items:[...groups.values()], bad, warn:[...warn]};
+  return {items:[...groups.values()], bad, warn:[...warn], rows:seen};
 }
+const qKey = (dest, ship, ls) => { const so = soOf(ls); return so ? 'SO|' + so : dest + '|' + ship; };
+const qExisting = () => new Set([...queue.map(q=>qKey(q.dest, q.shipment_no, q.lines)), ...entries.map(e=>qKey(e.dest, e.shipment_no, e.lines))]);
+const Q_EXAMPLE = [['STO','2026112401','CEBU','4500012345','STO','320'], ['SHIPMENT','8012345678','DAVAO','1234567890','10W','150']];
+const Q_NAMES = {ship:'shipment', dest:'destination', qty:'qty'};
 function openQPaste(){
-  document.getElementById('qText').value = ''; document.getElementById('qMsg').textContent = '';
+  document.getElementById('qText').value = ''; qPreview();
   document.getElementById('qDlg').showModal(); document.getElementById('qText').focus();
 }
 function qPreview(){
-  const {items, bad, warn} = parseQueueText(document.getElementById('qText').value);
-  const msg = document.getElementById('qMsg');
-  if (!items.length && !bad){ msg.textContent = ''; return; }
-  const lines_ = items.reduce((s,i)=>s+i.lines.length,0), qty = items.reduce((s,i)=>s+qTotal(i),0);
-  msg.textContent = `${items.length} SO / DR entr${items.length===1?'y':'ies'} · ${lines_} line(s) · ${fmt(qty)} qty` +
-    (bad ? ` · ${bad} row(s) skipped (need shipment, destination and qty)` : '') +
+  const {items, bad, warn, rows} = parseQueueText(document.getElementById('qText').value);
+  const msg = document.getElementById('qMsg'), body = document.getElementById('qRows'), title = document.getElementById('qGridTitle');
+  if (!rows.length){
+    msg.textContent = ''; title.textContent = 'Copy your columns in this order';
+    body.innerHTML = Q_EXAMPLE.map(r=>`<tr class="ex"><td>e.g.</td>${r.map(c=>`<td>${c}</td>`).join('')}<td>Example only</td></tr>`).join('');
+    return;
+  }
+  const have = qExisting(), dups = new Set();
+  items.forEach(i=>{ const k = qKey(i.dest, i.shipment_no, i.lines); if (have.has(k)) dups.add(i); else have.add(k); });
+  title.textContent = 'Check before adding';
+  body.innerHTML = rows.map((r, n)=>{
+    const dup = dups.has(r.group);
+    const check = r.missing.length ? `<span style="color:var(--rose)">✕ Missing ${r.missing.map(k=>Q_NAMES[k]).join(', ')}</span>`
+      : dup ? '<span class="tag open">Duplicate, skipped</span>'
+      : r.odd.length ? `<span class="tag open">⚠ Unknown ${r.odd.join(' and ')}</span>`
+      : '<span class="tag done">✓ OK</span>';
+    const td = (v, k) => `<td${r.missing.includes(k)?' class="miss"':''}>${esc(v || '—')}</td>`;
+    return `<tr${r.missing.length?' class="err"':''}><td>${n+1}</td>${td(r.type)}${td(r.ship,'ship')}${td(r.dest,'dest')}${td(r.so)}${td(r.truck)}${td(r.qty,'qty')}<td>${check}</td></tr>`;
+  }).join('');
+  const add = items.filter(i=>!dups.has(i));
+  const nLines = add.reduce((s,i)=>s+i.lines.length,0), qty = add.reduce((s,i)=>s+qTotal(i),0);
+  msg.textContent = `Will add: ${add.length} SO / DR entr${add.length===1?'y':'ies'} · ${nLines} line(s) · ${fmt(qty)} qty` +
+    (dups.size ? ` · ${dups.size} duplicate(s) skipped` : '') + (bad ? ` · ${bad} incomplete row(s) skipped` : '') +
     (warn.length ? ` · not in lists: ${warn.join(', ')}` : '');
 }
 function addPasted(){
   const {items, bad} = parseQueueText(document.getElementById('qText').value);
   if (!items.length) return alert('Nothing to add. Check the column order: TYPE, SHIPMENT, DESTINATION/ROUTE, SO / DR, TRUCK TYPE, QTY.');
-  const dk = (dest, ship, ls) => { const so = soOf(ls); return so ? 'SO|' + so : dest + '|' + ship; };
-  const have = new Set([...queue.map(q=>dk(q.dest, q.shipment_no, q.lines)), ...entries.map(e=>dk(e.dest, e.shipment_no, e.lines))]);
+  const have = qExisting();
   let add = 0, dup = 0;
   items.forEach(i=>{
-    const k = dk(i.dest, i.shipment_no, i.lines);
+    const k = qKey(i.dest, i.shipment_no, i.lines);
     if (have.has(k)){ dup++; return; }
     have.add(k);
     queue.push({id:qId(), type:i.type, shipment_no:i.shipment_no, dest:i.dest, picker:'', addedAt:new Date().toISOString(), lines:i.lines});
