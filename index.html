@@ -234,7 +234,6 @@
   <div class="tabs" role="tablist">
     <button class="tab" data-tab="ops" onclick="showTab('ops')">📦 Pickings</button>
     <button class="tab" data-tab="log" onclick="showTab('log')">📋 Log entries <span class="badge" id="l-badge"></span></button>
-    <button class="tab" data-tab="summary" onclick="showTab('summary')">Summary <span class="badge" id="sum-badge"></span></button>
     <button class="tab" data-tab="perf" onclick="showTab('perf')">🏆 Performance <span class="badge" id="perf-badge"></span></button>
     <button class="tab" data-tab="pickers" onclick="showTab('pickers')">👷 Pickers <span class="badge" id="pk-badge"></span></button>
     <button class="tab" data-tab="breaks" onclick="showTab('breaks')">🔒 Break windows <span class="badge" id="b-badge"></span></button>
@@ -327,6 +326,19 @@
 
   <!-- PERFORMANCE PER PICKER -->
   <div class="card pane" data-pane="perf">
+    <div class="note" style="margin:0 0 6px"><b>All entries overview</b> (all time, not affected by the date range below)</div>
+    <div class="kpis" id="sum-kpis" style="margin-bottom:16px">
+      <div class="kpi"><span>Entries</span><b id="s-count">0</b></div>
+      <div class="kpi"><span>Open</span><b style="color:var(--amber)" id="s-open">0</b></div>
+      <div class="kpi"><span>Completed</span><b style="color:var(--green)" id="s-done">0</b></div>
+      <div class="kpi"><span>Total qty</span><b id="s-qty">0</b></div>
+      <div class="kpi"><span>Target hrs</span><b style="color:var(--acc)" id="s-thr">0.00</b></div>
+      <div class="kpi"><span>Rendered hrs</span><b style="color:var(--blue)" id="s-rhr">0.00</b></div>
+      <div class="kpi"><span>Avg speed %</span><b style="color:var(--blue)" id="s-speed">—</b></div>
+      <div class="kpi"><span>Validated</span><b style="color:var(--green)" id="s-valdone">0</b></div>
+      <div class="kpi"><span>Avg validation min</span><b style="color:var(--blue)" id="s-valavg">—</b></div>
+      <div class="kpi"><span>Avg validation speed %</span><b style="color:var(--blue)" id="s-valspeed">—</b></div>
+    </div>
     <div class="row" style="justify-content:space-between;margin-bottom:12px">
       <div class="chips" id="p-range"></div>
       <div class="row">
@@ -356,22 +368,6 @@
       <b>Overall</b> = Speed × Productivity. Colors: green ≥ 100%, amber 80–99%, red &lt; 80%.
       Only finished pickings and finished validations count (validation is credited to the validator); breaks are already removed from rendered time, and overlapping pickings / validations by the same person on the same day are counted once.
       A day counts as worked if the person finished at least one picking or validation that day. Click a row to see the day-by-day breakdown.</p>
-  </div>
-
-  <!-- SUMMARY -->
-  <div class="card pane" data-pane="summary">
-    <div class="kpis">
-      <div class="kpi"><span>Entries</span><b id="s-count">0</b></div>
-      <div class="kpi"><span>Open</span><b style="color:var(--amber)" id="s-open">0</b></div>
-      <div class="kpi"><span>Completed</span><b style="color:var(--green)" id="s-done">0</b></div>
-      <div class="kpi"><span>Total qty</span><b id="s-qty">0</b></div>
-      <div class="kpi"><span>Target hrs</span><b style="color:var(--acc)" id="s-thr">0.00</b></div>
-      <div class="kpi"><span>Rendered hrs</span><b style="color:var(--blue)" id="s-rhr">0.00</b></div>
-      <div class="kpi"><span>Avg speed %</span><b style="color:var(--blue)" id="s-speed">—</b></div>
-      <div class="kpi"><span>Validated</span><b style="color:var(--green)" id="s-valdone">0</b></div>
-      <div class="kpi"><span>Avg validation min</span><b style="color:var(--blue)" id="s-valavg">—</b></div>
-      <div class="kpi"><span>Avg validation speed %</span><b style="color:var(--blue)" id="s-valspeed">—</b></div>
-    </div>
   </div>
 
   <!-- LOG -->
@@ -1510,7 +1506,6 @@ function renderLog(){
   renderActive(); renderValidation(); renderStrip(); renderChips(); renderPerf(); renderQueue();
   const openN = entries.length - doneList.length;
   document.getElementById('l-badge').textContent = `${entries.length} entries · ${openN} open`;
-  document.getElementById('sum-badge').textContent = speeds.length ? `avg speed ${(speeds.reduce((a,b)=>a+b,0)/speeds.length).toFixed(0)}%` : '';
 }
 
 /* ---------- EDIT SHIPMENT NO. ---------- */
@@ -2317,7 +2312,7 @@ window.addEventListener('offline', ()=>{ markOffline(); setSync(false, 'Offline 
   colInit(); foldInit();
   setInterval(()=>{ const d = document.getElementById('entryDlg'); if (d && d.open) preview(); }, 1000);   // keep target completion on the live clock while the pop-up is open
   applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
-  { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t); }
+  { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t === 'summary' ? 'perf' : _t); }
   document.getElementById('p-work').value = workHrs;
   fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
   { const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
