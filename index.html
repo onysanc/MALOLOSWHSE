@@ -264,7 +264,7 @@
       <div><label for="q-search">Search shipment / SO / DR</label><input id="q-search" type="search" placeholder="Type or paste number(s)" autocomplete="off" oninput="renderQueue()" style="width:230px"></div>
       <button class="pri" onclick="openQPaste()">📋 Paste from Excel</button>
       <button onclick="openEntry()">＋ Add one</button>
-      <button class="x" onclick="clearQueue()">Clear queue</button>
+      <button class="x" onclick="askClearQueue()" title="Password required">🔒 Clear queue</button>
       <span id="colmenu-queue"></span>
       <div class="qbulk">
         <div><label>Assign to selected</label><input id="q-bulk" list="pickerList" placeholder="Up to 5 pickers, comma-separated" autocomplete="off" style="width:300px"></div>
@@ -953,6 +953,7 @@ function qPickInputN(id, i, v){ const q = queue.find(x=>x.id===id); if (q) q[QPK
 function qToggle(id, on){ on ? qSel.add(id) : qSel.delete(id); renderQueue(); }
 function qToggleAll(on){ qShown().forEach(q=>on ? qSel.add(q.id) : qSel.delete(q.id)); renderQueue(); }
 function delQueued(id){ queue = queue.filter(q=>q.id!==id); qSel.delete(id); persist(); renderQueue(); }
+function askClearQueue(){ if (!queue.length) return; askPassFor(clearQueue); }
 function clearQueue(){
   if (!queue.length) return;
   if (!confirm(`Remove all ${queue.length} pending item(s)?`)) return;
