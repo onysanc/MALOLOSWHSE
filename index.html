@@ -344,18 +344,18 @@
     <div class="scroll" id="perfScroll" style="margin-top:12px">
       <table>
         <thead><tr>
-          <th>Rank</th><th>Picker / Manpower</th><th class="num">Pickings</th><th class="num">Days</th><th class="num">Qty</th>
+          <th>Rank</th><th>Picker / Manpower</th><th class="num">Pickings</th><th class="num">Validations</th><th class="num">Days</th><th class="num">Qty</th><th class="num">Val. qty</th>
           <th class="num">Target hrs</th><th class="num">Rendered hrs</th><th class="num">Available hrs</th>
           <th class="num">Speed %</th><th class="num">Productivity %</th><th class="num">Overall %</th>
         </tr></thead>
         <tbody id="perf-body"></tbody>
       </table>
     </div>
-    <p class="note" style="margin-top:10px"><b>Speed</b> = Target time ÷ Rendered time (above 100% = faster than target).
+    <p class="note" style="margin-top:10px"><b>Speed</b> = Target time ÷ Rendered time, picking and validation together (above 100% = faster than target).
       <b>Productivity</b> = Rendered time ÷ available working hours (<span id="p-wh">6.5</span> hrs × days worked).
       <b>Overall</b> = Speed × Productivity. Colors: green ≥ 100%, amber 80–99%, red &lt; 80%.
-      Only finished pickings count; breaks are already removed from rendered time, and overlapping pickings by the same picker on the same day are counted once.
-      A day counts as worked if the picker finished at least one picking that day. Click a row to see the day-by-day breakdown.</p>
+      Only finished pickings and finished validations count (validation is credited to the validator); breaks are already removed from rendered time, and overlapping pickings / validations by the same person on the same day are counted once.
+      A day counts as worked if the person finished at least one picking or validation that day. Click a row to see the day-by-day breakdown.</p>
   </div>
 
   <!-- SUMMARY -->
@@ -1274,7 +1274,7 @@ function renderLogFilters(){
 const COLTABLES = [
   {id:'logScroll',   key:'pick_hide_log_v2',   def:[1,5,9,10,12,14,18,19,20,21], mount:'colmenu-log',   side:''},
   {id:'queueScroll', key:'pick_hide_queue_v1', def:[],                mount:'colmenu-queue', side:'left'},
-  {id:'perfScroll',  key:'pick_hide_perf_v1',  def:[],                mount:'colmenu-perf',  side:''}
+  {id:'perfScroll',  key:'pick_hide_perf_v2',  def:[],                mount:'colmenu-perf',  side:''}
 ];
 const colHidden = {};
 function colHeads(t){
@@ -1578,18 +1578,39 @@ function togglePerf(k){ perfOpen.has(k) ? perfOpen.delete(k) : perfOpen.add(k); 
 
 function computePerf(){
   const [from, to] = perfBounds(), people = new Map();
-  entries.forEach(e=>{
-    if (!e.end || e.rendered_min == null || !e.picker) return;
-    const s = new Date(e.start), en = new Date(e.end), day = dayKey(s);
-    if (day < from || day > to) return;
-    const key = e.picker.trim().toLowerCase(); if (!key) return;
+  const slot = (name, day)=>{
+    const key = (name||'').trim().toLowerCase(); if (!key) return null;
     let p = people.get(key);
-    if (!p){ p = {key, name:e.picker.trim(), n:0, qty:0, tgt:0, spR:0, days:new Map()}; people.set(key, p); }
+    if (!p){ p = {key, name:name.trim(), n:0, nv:0, qty:0, vqty:0, tgt:0, spR:0, days:new Map()}; people.set(key, p); }
     let d = p.days.get(day);
-    if (!d){ d = {date:day, n:0, qty:0, tgt:0, spR:0, iv:[]}; p.days.set(day, d); }
-    const hasR = e.rendered_min > 0;
-    [p, d].forEach(x=>{ x.n++; x.qty += e.qty||0; if (hasR){ x.tgt += e.target_min||0; x.spR += e.rendered_min; } });
-    d.iv.push([s, en]);
+    if (!d){ d = {date:day, n:0, nv:0, qty:0, vqty:0, tgt:0, spR:0, iv:[]}; p.days.set(day, d); }
+    return [p, d];
+  };
+  entries.forEach(e=>{
+    /* picking — credited to the picker */
+    if (e.end && e.rendered_min != null && e.picker){
+      const s = new Date(e.start), en = new Date(e.end), day = dayKey(s);
+      if (day >= from && day <= to){
+        const pd = slot(e.picker, day);
+        if (pd){
+          const hasR = e.rendered_min > 0;
+          pd.forEach(x=>{ x.n++; x.qty += e.qty||0; if (hasR){ x.tgt += e.target_min||0; x.spR += e.rendered_min; } });
+          pd[1].iv.push([s, en]);
+        }
+      }
+    }
+    /* validation — credited to the validator, counted in the same speed / productivity */
+    if (e.val_by && e.val_start && e.val_end && e.val_min != null){
+      const s = new Date(e.val_start), en = new Date(e.val_end), day = dayKey(s);
+      if (day >= from && day <= to){
+        const pd = slot(e.val_by, day);
+        if (pd){
+          const hasR = e.val_min > 0;
+          pd.forEach(x=>{ x.nv++; x.vqty += e.qty||0; if (hasR){ x.tgt += valTargetOf(e); x.spR += e.val_min; } });
+          pd[1].iv.push([s, en]);
+        }
+      }
+    }
   });
   const availDay = workHrs*60, out = [];
   people.forEach(p=>{
@@ -1624,7 +1645,7 @@ function renderPerf(){
   const list = perfSorted();
   document.getElementById('p-wh').textContent = workHrs;
   document.getElementById('p-range').innerHTML = PERF_RANGES.map(([k,l])=>`<button class="chip ${perfRange===k?'on':''}" onclick="setPerfRange('${k}')">${l}</button>`).join('');
-  document.getElementById('perf-badge').textContent = list.length ? `${list.length} picker${list.length>1?'s':''}` : '';
+  document.getElementById('perf-badge').textContent = list.length ? `${list.length} ${list.length>1?'people':'person'}` : '';
 
   const T = list.reduce((a,p)=>({tgt:a.tgt+p.tgt, spR:a.spR+p.spR, w:a.w+p.worked, av:a.av+p.avail}), {tgt:0,spR:0,w:0,av:0});
   const teamSp = T.spR>0 ? T.tgt/T.spR*100 : null, teamPr = T.av>0 ? T.w/T.av*100 : null;
@@ -1632,7 +1653,7 @@ function renderPerf(){
   const top = list.find(p=>p.overall!=null);
   const kpi = (l,v,c)=>`<div class="kpi"><span>${l}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
   document.getElementById('perf-kpis').innerHTML =
-    kpi('Pickers', list.length) + kpi('Team speed', pctTxt(teamSp), pctCol(teamSp)) + kpi('Team productivity', pctTxt(teamPr), pctCol(teamPr)) +
+    kpi('Manpower', list.length) + kpi('Team speed', pctTxt(teamSp), pctCol(teamSp)) + kpi('Team productivity', pctTxt(teamPr), pctCol(teamPr)) +
     kpi('Team overall', pctTxt(teamOv), pctCol(teamOv)) +
     `<div class="kpi"><span>Top performer</span><b style="font-size:16px;color:var(--acc)">${top ? esc(top.name) : '—'}</b></div>`;
 
@@ -1643,31 +1664,31 @@ function renderPerf(){
     let html = `<tr class="prow ${open?'open':''}" data-k="${esc(p.key)}" onclick="togglePerf(this.dataset.k)">
       <td class="rk"><span class="caret">▸</span>${i+1} ${medal(i)}</td>
       <td><b>${esc(p.name)}</b></td>
-      <td class="num">${p.n}</td><td class="num">${p.nDays}</td><td class="num">${fmt(p.qty)}</td>
+      <td class="num">${p.n}</td><td class="num">${p.nv}</td><td class="num">${p.nDays}</td><td class="num">${fmt(p.qty)}</td><td class="num">${fmt(p.vqty)}</td>
       <td class="num">${fh(p.tgt)}</td><td class="num">${fh(p.worked)}</td><td class="num">${fh(p.avail)}</td>
       <td class="num" style="color:${pctCol(p.speed)}"><b>${pctTxt(p.speed)}</b>${bar(p.speed)}</td>
       <td class="num" style="color:${pctCol(p.prod)}"><b>${pctTxt(p.prod)}</b>${bar(p.prod)}</td>
       <td class="num" style="color:${pctCol(p.overall)}"><b>${pctTxt(p.overall)}</b>${bar(p.overall)}</td>
     </tr>`;
-    if (open) html += `<tr class="pdet"><td colspan="11"><table>
-      <thead><tr><th>Date</th><th class="num">Pickings</th><th class="num">Qty</th><th class="num">Target hrs</th><th class="num">Rendered hrs</th><th class="num">Available hrs</th><th class="num">Speed %</th><th class="num">Productivity %</th><th class="num">Overall %</th></tr></thead>
+    if (open) html += `<tr class="pdet"><td colspan="13"><table>
+      <thead><tr><th>Date</th><th class="num">Pickings</th><th class="num">Validations</th><th class="num">Qty</th><th class="num">Val. qty</th><th class="num">Target hrs</th><th class="num">Rendered hrs</th><th class="num">Available hrs</th><th class="num">Speed %</th><th class="num">Productivity %</th><th class="num">Overall %</th></tr></thead>
       <tbody>${p.days.map(d=>`<tr>
         <td>${new Date(d.date+'T00:00').toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'})}</td>
-        <td class="num">${d.n}</td><td class="num">${fmt(d.qty)}</td><td class="num">${fh(d.tgt)}</td><td class="num">${fh(d.worked)}</td><td class="num">${workHrs.toFixed(2)}</td>
+        <td class="num">${d.n}</td><td class="num">${d.nv}</td><td class="num">${fmt(d.qty)}</td><td class="num">${fmt(d.vqty)}</td><td class="num">${fh(d.tgt)}</td><td class="num">${fh(d.worked)}</td><td class="num">${workHrs.toFixed(2)}</td>
         <td class="num" style="color:${pctCol(d.speed)}">${pctTxt(d.speed)}</td>
         <td class="num" style="color:${pctCol(d.prod)}">${pctTxt(d.prod)}</td>
         <td class="num" style="color:${pctCol(d.overall)}">${pctTxt(d.overall)}</td></tr>`).join('')}</tbody></table></td></tr>`;
     return html;
-  }).join('') : `<tr><td colspan="11" class="note" style="text-align:center;padding:20px">No finished pickings for ${esc(perfLabel())}. Try a wider date range.</td></tr>`;
+  }).join('') : `<tr><td colspan="13" class="note" style="text-align:center;padding:20px">No finished pickings or validations for ${esc(perfLabel())}. Try a wider date range.</td></tr>`;
 }
 function exportPerfCSV(){
-  const list = perfSorted(); if (!list.length) return alert('No finished pickings in this period.');
+  const list = perfSorted(); if (!list.length) return alert('No finished pickings or validations in this period.');
   const r1 = v => v==null ? '' : v.toFixed(1), h = m => (m/60).toFixed(2);
   const out = [[`Performance per picker — ${perfLabel()} — ${workHrs} working hrs/day`], [],
-    ['Rank','Picker','Pickings','Days Worked','Total Qty','Target Hrs','Rendered Hrs','Available Hrs','Speed %','Productivity %','Overall %']];
-  list.forEach((p,i)=> out.push([i+1, p.name, p.n, p.nDays, p.qty, h(p.tgt), h(p.worked), h(p.avail), r1(p.speed), r1(p.prod), r1(p.overall)]));
-  out.push([], ['Daily breakdown'], ['Picker','Date','Pickings','Qty','Target Hrs','Rendered Hrs','Available Hrs','Speed %','Productivity %','Overall %']);
-  list.forEach(p=> p.days.slice().reverse().forEach(d=> out.push([p.name, d.date, d.n, d.qty, h(d.tgt), h(d.worked), workHrs, r1(d.speed), r1(d.prod), r1(d.overall)])));
+    ['Rank','Picker / Validator','Pickings','Validations','Days Worked','Picked Qty','Validated Qty','Target Hrs','Rendered Hrs','Available Hrs','Speed %','Productivity %','Overall %']];
+  list.forEach((p,i)=> out.push([i+1, p.name, p.n, p.nv, p.nDays, p.qty, p.vqty, h(p.tgt), h(p.worked), h(p.avail), r1(p.speed), r1(p.prod), r1(p.overall)]));
+  out.push([], ['Daily breakdown'], ['Picker / Validator','Date','Pickings','Validations','Picked Qty','Validated Qty','Target Hrs','Rendered Hrs','Available Hrs','Speed %','Productivity %','Overall %']);
+  list.forEach(p=> p.days.slice().reverse().forEach(d=> out.push([p.name, d.date, d.n, d.nv, d.qty, d.vqty, h(d.tgt), h(d.worked), workHrs, r1(d.speed), r1(d.prod), r1(d.overall)])));
   download(`picker-performance-${new Date().toISOString().slice(0,10)}.csv`, '\ufeff'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
 }
 
