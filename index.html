@@ -300,7 +300,7 @@
     </details>
     <div class="chips" id="pk-list" style="margin-top:14px"></div>
     <div class="row" style="margin-top:12px"><button onclick="clearRoster()">Clear all</button></div>
-    <p class="note">Removing a name here does not change pickings already logged. Names can still be typed freely if someone is not on the list.</p>
+    <p class="note">Renaming a name (✎) also updates it in every logged record and pending item. Removing a name here does not change pickings already logged. Names can still be typed freely if someone is not on the list.</p>
   </div>
 
   <!-- BREAKS -->
@@ -1136,6 +1136,21 @@ function addPickersBulk(){
   el.value = '';
   if (add < names.length) alert(`Added ${add} name(s). Skipped ${names.length-add} duplicate(s).`);
 }
+function renamePicker(i){
+  const old = roster[i]; if (old == null) return;
+  const v = prompt(`Rename "${old}" to:`, old); if (v === null) return;
+  const n = cleanName(v); if (!n || n === old) return;
+  if (roster.some((r,j)=>j!==i && r.toLowerCase()===n.toLowerCase())) return alert(`${n} is already on the list.`);
+  const hit = x => pkKey(x) === pkKey(old);
+  const ents = entries.filter(e=>hit(e.picker) || hit(e.val_by));
+  const qs = queue.filter(q=>QPK.some(f=>hit(q[f])));
+  if (!confirm(`Rename "${old}" to "${n}"?\n\nThis also updates ${ents.length} logged record(s) and ${qs.length} pending item(s), so performance stays under one name.`)) return;
+  const now = new Date().toISOString();
+  ents.forEach(e=>{ if (hit(e.picker)) e.picker = n; if (hit(e.val_by)) e.val_by = n; e.updatedAt = now; e.updatedBy = actor(); });
+  qs.forEach(q=>{ QPK.forEach(f=>{ if (hit(q[f])) q[f] = n; }); });
+  roster[i] = n; roster.sort((a,b)=>a.localeCompare(b));
+  persist(); renderRoster(); renderQueue(); renderLog();
+}
 function removePicker(i){ roster.splice(i,1); persist(); renderRoster(); renderQueue(); }
 function clearRoster(){
   if (!roster.length) return;
@@ -1145,7 +1160,7 @@ function clearRoster(){
 function renderRoster(){
   document.getElementById('pk-badge').textContent = roster.length ? `${roster.length}` : 'none set';
   document.getElementById('pk-list').innerHTML = roster.length
-    ? roster.map((n,i)=>`<div class="brk"><b>${esc(n)}</b><button class="x" onclick="removePicker(${i})" aria-label="Remove ${esc(n)}">✕</button></div>`).join('')
+    ? roster.map((n,i)=>`<div class="brk"><b>${esc(n)}</b><button onclick="renamePicker(${i})" aria-label="Rename ${esc(n)}" title="Rename">✎</button><button class="x" onclick="removePicker(${i})" aria-label="Remove ${esc(n)}">✕</button></div>`).join('')
     : '<span class="note">No preset names yet — the pick-list falls back to names already used in the log.</span>';
 }
 
