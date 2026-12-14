@@ -569,6 +569,85 @@ function computeTarget(lineList, start){
   return {qty, netMin, brk, finalMin: netMin+brk, end};
 }
 
+/* ---------- BATCH TARGETS ----------
+   Rows the same picker (or validator) starts less than 1 minute apart are ONE batch: the minimum and the target run on the
+   batch's TOTAL qty, one row after another. Each row gets its share of the total; its target end is cumulative. */
+const BATCH_MS = 60000;
+const pkKey = n => String(n||'').trim().toLowerCase();
+const r1 = v => Math.round(v*10)/10;
+const rawHrs = ls => (ls||[]).reduce((s,l)=>s+(l.qty||0)/rateFor(l.truck),0);
+const rawVHrs = ls => (ls||[]).reduce((s,l)=>s+(l.qty||0)/vrateFor(l.truck),0);
+function joinBatch(e){
+  const prev = entries.filter(x=>x!==e && !x.end && pkKey(x.picker)===pkKey(e.picker) && (new Date(e.start)-new Date(x.start)) >= 0 && (new Date(e.start)-new Date(x.start)) < BATCH_MS)
+    .sort((a,b)=>new Date(b.start)-new Date(a.start))[0];
+  if (!prev) return;
+  if (!prev.batch){ prev.batch = uid(); prev.bseq = 1; }
+  const mem = entries.filter(x=>x.batch===prev.batch);
+  e.batch = prev.batch; e.bseq = Math.max(...mem.map(x=>x.bseq||1)) + 1;
+  retargetBatch(e.batch);
+}
+function retargetBatch(id){
+  if (!id) return;
+  const m = entries.filter(x=>x.batch===id && !x.end).sort((a,b)=>(a.bseq||0)-(b.bseq||0));
+  if (!m.length) return;
+  if (m.length === 1){   // only one row left in the batch: back to a normal single target
+    const e = m[0], t = computeTarget(e.lines, new Date(e.start));
+    Object.assign(e, {qty:t.qty, target_min:r1(t.netMin), break_min:r1(t.brk), final_min:r1(t.finalMin), target_end:t.end.toISOString(), batch_n:1, batch_qty:t.qty});
+    return;
+  }
+  const raws = m.map(e=>rawHrs(e.lines)), totRaw = raws.reduce((a,b)=>a+b,0);
+  const totMin = Math.max(minTargetMin, totRaw*60), totQty = m.reduce((s,e)=>s+(e.qty||0),0);
+  let cur = new Date(m[0].start);
+  m.forEach((e,i)=>{
+    const net = totMin * (totRaw > 0 ? raws[i]/totRaw : 1/m.length);
+    const rawEnd = new Date(cur.getTime()+net*60000), brk = breakOverlapMinutes(cur, rawEnd), end = new Date(rawEnd.getTime()+brk*60000);
+    e.target_min = r1(net); e.break_min = r1(brk); e.final_min = r1(net+brk); e.target_end = end.toISOString();
+    e.batch_n = m.length; e.batch_qty = totQty;
+    cur = end;
+  });
+}
+/* rendered time of a batch row runs from the previous row's finish (or the batch start), so batch rows never double count time */
+function effStart(e, end){
+  let s = new Date(e.start);
+  if (e.batch) entries.forEach(x=>{ if (x.id!==e.id && x.batch===e.batch && x.end){ const xe = new Date(x.end); if (xe > s && xe <= end) s = xe; } });
+  return s;
+}
+const batchTag = e => e.batch_n > 1 ? `batch ${e.bseq||1}/${e.batch_n} · ${fmt(e.batch_qty)} total qty` : '';
+
+/* same rule for validation: one validator, rows started < 1 min apart → target on the total qty */
+function joinValBatch(e){
+  const prev = entries.filter(x=>x!==e && x.val_start && !x.val_end && pkKey(x.val_by)===pkKey(e.val_by) && (new Date(e.val_start)-new Date(x.val_start)) >= 0 && (new Date(e.val_start)-new Date(x.val_start)) < BATCH_MS)
+    .sort((a,b)=>new Date(b.val_start)-new Date(a.val_start))[0];
+  if (!prev) return;
+  if (!prev.val_batch){ prev.val_batch = uid(); prev.val_seq = 1; }
+  const mem = entries.filter(x=>x.val_batch===prev.val_batch);
+  e.val_batch = prev.val_batch; e.val_seq = Math.max(...mem.map(x=>x.val_seq||1)) + 1;
+  retargetValBatch(e.val_batch);
+}
+function retargetValBatch(id){
+  if (!id) return;
+  const m = entries.filter(x=>x.val_batch===id && x.val_start && !x.val_end).sort((a,b)=>(a.val_seq||0)-(b.val_seq||0));
+  if (!m.length) return;
+  if (m.length === 1){
+    const e = m[0]; e.val_target_min = valTargetFor(e.lines); e.val_target_cum = null; e.val_batch_n = 1; e.val_batch_qty = e.qty; return;
+  }
+  const raws = m.map(e=>rawVHrs(e.lines)), totRaw = raws.reduce((a,b)=>a+b,0);
+  const totMin = Math.max(minValMin, totRaw*60), totQty = m.reduce((s,e)=>s+(e.qty||0),0);
+  let cum = 0;
+  m.forEach((e,i)=>{
+    const t = totMin * (totRaw > 0 ? raws[i]/totRaw : 1/m.length);
+    cum += t; e.val_target_min = r1(t); e.val_target_cum = r1(cum); e.val_batch_n = m.length; e.val_batch_qty = totQty;
+  });
+}
+function clearValBatch(e){ const b = e.val_batch; e.val_batch = null; e.val_seq = null; e.val_target_cum = null; e.val_batch_n = null; e.val_batch_qty = null; retargetValBatch(b); }
+function valEffStart(e, en){
+  let s = new Date(e.val_start);
+  if (e.val_batch) entries.forEach(x=>{ if (x.id!==e.id && x.val_batch===e.val_batch && x.val_end){ const xe = new Date(x.val_end); if (xe > s && xe <= en) s = xe; } });
+  return s;
+}
+const valCumOf = e => e.val_target_cum != null ? e.val_target_cum : valTargetOf(e);
+const valBatchTag = e => e.val_batch_n > 1 ? `batch ${e.val_seq||1}/${e.val_batch_n} · ${fmt(e.val_batch_qty)} total qty` : '';
+
 /* ---------- REFERENCE ---------- */
 const soOf = ls => { const l = (ls||[]).find(x=>String(x.so||'').trim()); return l ? String(l.so).trim() : ''; };
 /* each distinct SO number is its own entry: split a list of lines into one group per SO */
@@ -682,8 +761,8 @@ function refreshRateText(){
   const isDef = TRUCKS.every(t=>rates[t]===DEFAULT_RATES[t]) && minTargetMin===DEFAULT_MIN && TRUCKS.every(t=>vrates[t]===DEFAULT_VRATES[t]) && minValMin===DEFAULT_VMIN;
   document.getElementById('r-badge').textContent = isDef ? 'defaults' : 'customized';
   document.getElementById('rate-note').textContent =
-    `Target = max(${minTargetMin} min, Σ Qty ÷ Rate). Rates per hour: ` + TRUCKS.map(t=>`${t} ${rates[t]}`).join(' · ') + '. Breaks overlapping the working period are added on top.' +
-    ` Validation target = max(${minValMin} min, Σ Qty ÷ validation rate): ` + TRUCKS.map(t=>`${t} ${vrates[t]}`).join(' · ') + '. It is fixed when validation starts.';
+    `Target = max(${minTargetMin} min, Σ Qty ÷ Rate). Rates per hour: ` + TRUCKS.map(t=>`${t} ${rates[t]}`).join(' · ') + '. Breaks overlapping the working period are added on top. Rows the same picker starts less than 1 minute apart are one batch: the target runs on their total qty (min applies once), one row after another.' +
+    ` Validation target = max(${minValMin} min, Σ Qty ÷ validation rate): ` + TRUCKS.map(t=>`${t} ${vrates[t]}`).join(' · ') + '. It is fixed when validation starts; rows one validator starts less than 1 minute apart share one target on their total qty.';
 }
 function setRate(t, v){ const n = parseFloat(v); if (!(n > 0)) return; rates[t] = n; persist(); refreshRateText(); preview(); }
 function setMin(v){ const n = parseFloat(v); if (!(n > 0)) return; minTargetMin = n; persist(); refreshRateText(); preview(); }
@@ -722,7 +801,7 @@ function saveEntry(){
   if (!cleanLines.length || !cleanLines.some(l=>l.qty>0)) return alert('Add at least one line with a quantity.');
   groupBySO(cleanLines).forEach(g=>{
     const t = computeTarget(g.lines, start);
-    entries.unshift({
+    const ne = {
       id: uid(),
       loggedAt: new Date().toISOString(),
       type, shipment_no: ship, dest, ref: makeRef(dest, ship, g.so), picker,
@@ -731,7 +810,8 @@ function saveEntry(){
       qty: t.qty, target_min: Math.round(t.netMin*10)/10, break_min: Math.round(t.brk*10)/10,
       final_min: Math.round(t.finalMin*10)/10, target_end: t.end.toISOString(),
       end: null, rendered_min: null, speed_pct: null
-    });
+    };
+    entries.unshift(ne); joinBatch(ne);
   });
   persist(); renderLog(); resetForm(); closeEntry();
 }
@@ -912,7 +992,7 @@ function startQueued(ids){
     names.forEach((picker, i)=>{
       const pl = parts[i]; if (!pl.length) return;
       const t = computeTarget(pl, now);
-      entries.unshift({
+      const ne = {
         id: uid(),
         loggedAt: now.toISOString(),
         type:q.type, shipment_no:q.shipment_no, dest:q.dest, ref:makeRef(q.dest, q.shipment_no, soOf(pl)), picker,
@@ -921,7 +1001,8 @@ function startQueued(ids){
         qty:t.qty, target_min:Math.round(t.netMin*10)/10, break_min:Math.round(t.brk*10)/10,
         final_min:Math.round(t.finalMin*10)/10, target_end:t.end.toISOString(),
         end:null, rendered_min:null, speed_pct:null
-      });
+      };
+      entries.unshift(ne); joinBatch(ne);
     });
     queue = queue.filter(x=>x.id!==id); qSel.delete(id); n++;
   });
@@ -1150,6 +1231,7 @@ function renderActive(){
     return `<div class="pick ${late?'late':''}" style="--c:${col}" title="${Math.abs(mins)} min · ${fh(Math.abs(mins))} hrs ${late?'overdue':'left'}">
       <div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>
       <div class="note">${esc(e.picker)} · ${fmt(e.qty)} qty · ${fmt(e.final_min)} min · end ${fmtDT(e.target_end)}</div>
+      ${batchTag(e) ? `<div class="note" style="color:var(--acc)">${batchTag(e)}</div>` : ''}
       <div class="pm"><span class="vtime" style="color:${late?'var(--rose)':'var(--acc)'}">${hm(Math.abs(mins))} ${late?'overdue':'left'}</span><button class="ok" onclick="finishNow('${e.id}')">✔ Finish</button></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`;
@@ -1256,7 +1338,8 @@ function finishNow(id){
   if (!confirm(`Finish this picking now?\n\n${e.ref || e.shipment_no}\nPicker: ${e.picker}\nQty: ${fmt(e.qty)}\n\nThe clock stops now and the entry is marked DONE.`)) return;
   const end = new Date();
   if (end <= start) return alert('Start time is in the future — cannot finish yet.');
-  const rendered = Math.max(0, Math.round((end-start)/60000 - breakOverlapMinutes(start, end)));
+  const es = effStart(e, end);
+  const rendered = Math.max(0, Math.round((end-es)/60000 - breakOverlapMinutes(es, end)));
   e.end = end.toISOString(); e.rendered_min = rendered;
   e.speed_pct = rendered > 0 ? Math.min(SPEED_CAP, (e.target_min/rendered)*100) : null;
   persist(); renderLog();
@@ -1281,12 +1364,13 @@ function startValidation(id){
   if (!v) return alert(notOnRosterMsg([raw]));
   if (shipPickers(e).has(v.toLowerCase())) return alert(`${v} picked on shipment ${e.shipment_no}, so cannot validate it. Choose someone who did not pick this shipment.`);
   e.val_by = v; e.val_start = new Date().toISOString(); e.val_end = null; e.val_min = null; e.val_speed_pct = null; e.val_target_min = valTargetFor(e.lines);
+  joinValBatch(e);
   persist(); renderLog();
 }
 function endValidation(id){
   const e = entries.find(x=>x.id===id); if (!e || !e.val_start || e.val_end) return;
   if (!confirm(`End validation now?\n\n${e.ref || e.shipment_no}\nValidator: ${e.val_by}\nQty: ${fmt(e.qty)}\n\nThe validation clock stops now.`)) return;
-  const s = new Date(e.val_start), en = new Date();
+  const en = new Date(), s = valEffStart(e, en);
   e.val_end = en.toISOString();
   e.val_min = Math.max(0, Math.round(((en-s)/60000 - breakOverlapMinutes(s, en))*10)/10);
   e.val_speed_pct = e.val_min > 0 ? Math.min(SPEED_CAP, valTargetOf(e)/e.val_min*100) : null;
@@ -1295,11 +1379,11 @@ function endValidation(id){
 function undoValidationStart(id){
   const e = entries.find(x=>x.id===id); if (!e || !e.val_start || e.val_end) return;
   if (!confirm('Cancel this validation start? The validation clock is cleared.')) return;
-  e.val_start = null; e.val_target_min = null; e.val_speed_pct = null; persist(); renderLog();
+  e.val_start = null; e.val_target_min = null; e.val_speed_pct = null; clearValBatch(e); persist(); renderLog();
 }
 function resetValidation(id){
   const e = entries.find(x=>x.id===id); if (!e) return;
-  e.val_by = ''; e.val_start = null; e.val_end = null; e.val_min = null; e.val_target_min = null; e.val_speed_pct = null; persist(); renderLog();
+  e.val_by = ''; e.val_start = null; e.val_end = null; e.val_min = null; e.val_target_min = null; e.val_speed_pct = null; clearValBatch(e); persist(); renderLog();
 }
 function renderValidation(){
   const now = new Date(), list = entries.filter(needsVal).sort((a,b)=>(a.val_start?0:1)-(b.val_start?0:1) || new Date(a.end)-new Date(b.end));
@@ -1309,10 +1393,10 @@ function renderValidation(){
     const col = DEST_COL[e.dest] || 'var(--acc)';
     const head = `<div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>`;
     if (e.val_start){
-      const s = new Date(e.val_start), m = Math.max(0, (now-s)/60000 - breakOverlapMinutes(s, now));
+      const s = new Date(e.val_start), m = Math.max(0, (now-s)/60000 - breakOverlapMinutes(s, now)), vt = valCumOf(e);
       return `<div class="pick" style="--c:var(--ok)">${head}
         <div class="note">${esc(e.picker)} · ${fmt(e.qty)} qty · validator <b>${esc(e.val_by)}</b> · since ${fmtDT(e.val_start)}</div>
-        <div class="pm"><div><span class="vtime" style="color:${m > valTargetOf(e) ? 'var(--rose)' : 'var(--ok)'}">${hm(m)} validating</span><div class="note">Target ${f1(valTargetOf(e))} min · ${m > valTargetOf(e) ? hm(m - valTargetOf(e)) + ' over' : hm(valTargetOf(e) - m) + ' left'}</div></div>
+        <div class="pm"><div><span class="vtime" style="color:${m > vt ? 'var(--rose)' : 'var(--ok)'}">${hm(m)} validating</span><div class="note">Target ${f1(vt)} min${valBatchTag(e) ? ' (' + valBatchTag(e) + ')' : ''} · ${m > vt ? hm(m - vt) + ' over' : hm(vt - m) + ' left'}</div></div>
           <div class="row"><button class="ok" onclick="endValidation('${e.id}')">■ END</button><button onclick="undoValidationStart('${e.id}')">Undo</button></div></div>
       </div>`;
     }
@@ -1335,8 +1419,9 @@ function completeEntry(id){
   if (isNaN(end)) return alert('Invalid date/time.');
   const start = new Date(e.start);
   if (end <= start) return alert('Finish must be after the start.');
-  const elapsed = (end - start)/60000;
-  const rendered = Math.max(0, Math.round(elapsed - breakOverlapMinutes(start, end)));
+  const es = effStart(e, end);
+  const elapsed = (end - es)/60000;
+  const rendered = Math.max(0, Math.round(elapsed - breakOverlapMinutes(es, end)));
   e.end = end.toISOString();
   e.rendered_min = rendered;
   e.speed_pct = rendered > 0 ? Math.min(SPEED_CAP, (e.target_min/rendered)*100) : null;
@@ -1345,12 +1430,15 @@ function completeEntry(id){
 function reopenEntry(id){
   const e = entries.find(x=>x.id===id); if(!e) return;
   e.end = null; e.rendered_min = null; e.speed_pct = null; e.reopenedBy = actor(); e.reopenedAt = new Date().toISOString();
-  e.val_by = ''; e.val_start = null; e.val_end = null; e.val_min = null; e.val_target_min = null; e.val_speed_pct = null;   // validation follows picking
+  e.val_by = ''; e.val_start = null; e.val_end = null; e.val_min = null; e.val_target_min = null; e.val_speed_pct = null; clearValBatch(e);   // validation follows picking
   persist(); renderLog();
 }
 function delEntry(id){
   if (!confirm('Delete this record?')) return;
-  entries = entries.filter(x=>x.id!==id); persist(); renderLog();
+  const gone = entries.find(x=>x.id===id);
+  entries = entries.filter(x=>x.id!==id);
+  if (gone){ retargetBatch(gone.batch); retargetValBatch(gone.val_batch); }
+  persist(); renderLog();
 }
 function guard(fn){ askPassFor(fn); }
 function askClear(){ if (!entries.length) return; askPassFor(clearAll); }
@@ -1381,7 +1469,7 @@ function renderLog(){
       <td>${destTag(e.dest)}</td>
       <td class="num" style="text-align:left">${esc(e.ref || '—')}</td>
       <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${esc(l.truck)} · ${fmt(l.qty)}</div>`).join('')}</td>
-      <td class="pkcell" title="${esc(e.picker)}">${esc(e.picker)}</td>
+      <td class="pkcell" title="${esc(e.picker)}">${esc(e.picker)}${batchTag(e) ? `<div class="note">${batchTag(e)}</div>` : ''}</td>
       <td class="num">${fmt(e.qty)}</td>
       <td class="num">${fmt(e.target_min)}</td>
       <td class="num">${fh(e.target_min)}</td>
@@ -1391,7 +1479,7 @@ function renderLog(){
       <td class="num">${e.rendered_min==null?'—':fh(e.rendered_min)}</td>
       <td class="num" style="${spCol}">${sp==null?'—':sp.toFixed(0)+'%'}</td>
       <td><span class="tag ${done?'done':'open'}">${done?'DONE':'OPEN'}</span></td>
-      <td class="pkcell" title="${esc(e.val_by||'')}">${esc(e.val_by||'—')}</td>
+      <td class="pkcell" title="${esc(e.val_by||'')}">${esc(e.val_by||'—')}${valBatchTag(e) && e.val_start ? `<div class="note">${valBatchTag(e)}</div>` : ''}</td>
       <td>${fmtDT(e.val_start)}</td>
       <td>${fmtDT(e.val_end)}</td>
       <td class="num">${f1(e.val_min)}</td>
