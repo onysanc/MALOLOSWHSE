@@ -252,6 +252,7 @@
     <button class="tab" data-tab="perf" onclick="showTab('perf')">🏆 Performance <span class="badge" id="perf-badge"></span></button>
     <button class="tab" data-tab="analytics" onclick="showTab('analytics')">📊 Analytics</button>
     <button class="tab" data-tab="pickers" onclick="showTab('pickers')">👷 Pickers <span class="badge" id="pk-badge"></span></button>
+    <button class="tab" data-tab="routes" onclick="showTab('routes')">🔒 Routes <span class="badge" id="rt-badge"></span></button>
     <button class="tab" data-tab="breaks" onclick="showTab('breaks')">🔒 Break windows <span class="badge" id="b-badge"></span></button>
     <button class="tab" data-tab="rates" onclick="showTab('rates')">🔒 Target rates (qty/hr) <span class="badge" id="r-badge"></span></button>
   </div>
@@ -317,6 +318,18 @@
     <div class="chips" id="pk-list" style="margin-top:14px"></div>
     <div class="row" style="margin-top:12px"><button onclick="clearRoster()">Clear all</button></div>
     <p class="note">Renaming a name (✎) also updates it in every logged record and pending item. Removing a name here does not change pickings already logged. Names can still be typed freely if someone is not on the list.</p>
+  </div>
+
+  <!-- ROUTES -->
+  <div class="card pane" data-pane="routes">
+    <p class="note" style="margin:0 0 10px">Destinations / routes used in new entries, pending shipments and filters. Add several at once by separating names with commas.</p>
+    <div class="row">
+      <div><label>Route name</label><input id="rt-name" placeholder="e.g. TACLOBAN" autocomplete="off" style="width:240px;text-transform:uppercase" onkeydown="if(event.key==='Enter')addRoute()"></div>
+      <button class="pri" onclick="addRoute()">+ Add route</button>
+    </div>
+    <div class="chips" id="rt-list" style="margin-top:14px"></div>
+    <div class="row" style="margin-top:12px"><button onclick="resetRoutes()">Reset to defaults</button></div>
+    <p class="note">Renaming (✎) also updates every logged record and pending item that uses the route. Deleting a route only removes it from the lists — records already logged keep their route name and still appear in the log, filters and analytics. Names are saved in capitals.</p>
   </div>
 
   <!-- BREAKS -->
@@ -498,6 +511,23 @@
   </div>
 </dialog>
 
+<!-- EDIT PENDING ITEM -->
+<dialog id="qeDlg" aria-labelledby="qeTitle" style="max-width:680px">
+  <div class="dlg-head"><h2 id="qeTitle">Edit pending item</h2><button class="x" onclick="document.getElementById('qeDlg').close()" aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+    <div class="grid">
+      <div><label>Type</label><select id="qe-type"><option value="STO">STO</option><option value="SHIPMENT">Shipment</option></select></div>
+      <div><label>Shipment No.</label><input id="qe-ship" autocomplete="off"></div>
+      <div><label>Destination / Route</label><select id="qe-dest"></select></div>
+    </div>
+    <div style="margin-top:12px"><label>SO / DR · truck type · quantity</label><div id="qe-lines"></div>
+      <button onclick="qeAdd()" style="margin-top:4px">＋ Add line</button></div>
+    <p class="note" id="qe-total" style="margin:10px 0 0"></p>
+    <p class="note" style="margin:6px 0 0">The picker assignment stays as it is. If several pickers share this item with an uneven split, the split is reset to even because the total may have changed.</p>
+    <div class="dlg-foot"><button class="pri" onclick="saveQEdit()">💾 Save changes</button><button onclick="document.getElementById('qeDlg').close()">Cancel</button></div>
+  </div>
+</dialog>
+
 <!-- PASTE-AHEAD DIALOG -->
 <dialog id="qDlg" aria-labelledby="qTitle">
   <div class="dlg-head"><h2 id="qTitle">Paste pending shipments</h2><button class="x" onclick="document.getElementById('qDlg').close()" aria-label="Close">✕</button></div>
@@ -519,8 +549,13 @@
 
 <script>
 const SPEED_CAP = 150;
-const DEST_COL = {BAESA:'#60a5fa',CEBU:'#f59e0b',DAVAO:'#34d399',ILOILO:'#fb7185',CDO:'#a78bfa',CARMONA:'#2dd4bf',VILLASIS:'#f472b6',BULACAN:'#facc15'};
-const DESTS = ['BAESA','CEBU','DAVAO','ILOILO','CDO','CARMONA','VILLASIS','BULACAN'];
+const BASE_COL = {BAESA:'#60a5fa',CEBU:'#f59e0b',DAVAO:'#34d399',ILOILO:'#fb7185',CDO:'#a78bfa',CARMONA:'#2dd4bf',VILLASIS:'#f472b6',BULACAN:'#facc15'};
+const COL_PAL = ['#22d3ee','#a3e635','#fb923c','#e879f9','#94a3b8','#4ade80','#38bdf8','#f87171','#c084fc','#fbbf24'];
+/* known routes keep their colour; new routes get a stable colour from their name */
+const DEST_COL = new Proxy(BASE_COL, {get:(t,k)=>{ if (typeof k !== 'string' || !k) return undefined; if (t[k]) return t[k]; let h = 0; for (const c of k) h = (h*31 + c.charCodeAt(0)) >>> 0; return COL_PAL[h % COL_PAL.length]; }});
+const DEFAULT_DESTS = ['BAESA','CEBU','DAVAO','ILOILO','CDO','CARMONA','VILLASIS','BULACAN'];
+let DESTS = DEFAULT_DESTS.slice();   // editable in the Routes tab, saved with the settings
+const allDests = () => { const have = new Set(DESTS), extra = new Set(); entries.forEach(e=>{ if (e.dest && !have.has(e.dest)) extra.add(e.dest); }); return [...DESTS, ...[...extra].sort()]; };   // routes removed from the list but still used by old records
 const TRUCKS = ['AUV','4W','6W','10W','20F','40F','STO'];
 const KEY_Q = 'pick_queue_v1', KEY_PICK = 'pick_roster_v1';
 const KEY_LOG = 'pick_target_log_v1', KEY_BRK = 'pick_target_breaks_v1', KEY_SET = 'pick_target_settings_v1';
@@ -695,7 +730,9 @@ function makeRef(dest, ship, so){
 }
 function currentRef(){ return makeRef(document.getElementById('f-dest').value, document.getElementById('f-ship').value.trim(), soOf(lines)); }
 function fillDestSelects(){
-  document.getElementById('f-dest').innerHTML = '<option value="">— Select —</option>' + DESTS.map(d=>`<option>${d}</option>`).join('');
+  const sel = document.getElementById('f-dest'), cur = sel.value;
+  sel.innerHTML = '<option value="">— Select —</option>' + DESTS.map(d=>`<option>${esc(d)}</option>`).join('');
+  if (cur) ensureDest(cur);
 }
 
 /* ---------- FORM ---------- */
@@ -878,7 +915,7 @@ function renderQueue(){
       <td class="num">${q.lines.map(l=>`<span class="qsub">${fmt(l.qty)}</span>`).join('')}</td>
       <td class="num"><b>${fmt(qTotal(q))}</b></td>
       <td><div class="qpk"><div class="qpk-in">${QPK.slice(0,qPkVisible(q)).map((k,i)=>qPkInput(q,i)).join('')}${qPkVisible(q)<QMAX ? `<button type="button" class="qpk-add" title="Add another picker (up to ${QMAX})" aria-label="Add another picker" onclick="qAddPicker('${q.id}')">+</button>` : ''}</div>${qPickExtra(q)}</div></td>
-      <td style="white-space:nowrap"><button class="ok" onclick="startQueued(['${q.id}'])">▶ Start</button> <button class="x" onclick="delQueued('${q.id}')" aria-label="Remove">✕</button></td>
+      <td style="white-space:nowrap"><button class="ok" onclick="startQueued(['${q.id}'])">▶ Start</button> <button onclick="openQEdit('${q.id}')" title="Edit type, route, SO / DR, truck and qty">✎ Edit</button> <button class="x" onclick="delQueued('${q.id}')" aria-label="Remove">✕</button></td>
     </tr>`;
   }).join('') : queue.length ? '<tr><td colspan="10" class="note" style="text-align:center;padding:18px">No pending shipment or SO / DR matches your search.</td></tr>' : '<tr><td colspan="10" class="note" style="text-align:center;padding:18px">Nothing queued — tap 📋 Paste from Excel to load the next shipments ahead of time.</td></tr>';
   const all = document.getElementById('q-all');
@@ -1050,6 +1087,45 @@ function bulkAssign(start){
   if (start) startQueued(ids); else renderQueue();
 }
 
+/* ---------- EDIT A PENDING ITEM ---------- */
+let qeId = null, qeLines = [];
+function openQEdit(id){
+  const q = queue.find(x=>x.id===id); if (!q) return;
+  qeId = id; qeLines = q.lines.map(l=>({so:l.so||'', truck:l.truck, qty:l.qty}));
+  document.getElementById('qe-type').value = q.type;
+  document.getElementById('qe-ship').value = q.shipment_no;
+  const opts = DESTS.includes(q.dest) ? DESTS : [...DESTS, q.dest];   // keep a route that was removed from the list
+  document.getElementById('qe-dest').innerHTML = opts.map(d=>`<option ${d===q.dest?'selected':''}>${esc(d)}</option>`).join('');
+  renderQE(); document.getElementById('qeDlg').showModal();
+}
+function renderQE(){
+  document.getElementById('qe-lines').innerHTML = qeLines.map((l,i)=>`
+    <div class="lineRow" style="grid-template-columns:1.4fr 1fr 1fr auto">
+      <div><input placeholder="SO / DR" value="${esc(l.so)}" oninput="qeLines[${i}].so=this.value"></div>
+      <div><select onchange="qeLines[${i}].truck=this.value">${(TRUCKS.includes(l.truck) ? TRUCKS : [...TRUCKS, l.truck]).map(t=>`<option ${t===l.truck?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+      <div><input type="number" min="0" step="1" placeholder="Qty" value="${l.qty||''}" oninput="qeLines[${i}].qty=parseFloat(this.value)||0;qeTotal()"></div>
+      <div><button class="x" onclick="qeRemove(${i})" aria-label="Remove line">✕</button></div>
+    </div>`).join('');
+  qeTotal();
+}
+function qeTotal(){ document.getElementById('qe-total').textContent = `Total qty: ${fmt(qeLines.reduce((s,l)=>s+(l.qty||0),0))}`; }
+function qeAdd(){ qeLines.push({so:'', truck: document.getElementById('qe-type').value === 'STO' ? 'STO' : '4W', qty:0}); renderQE(); }
+function qeRemove(i){ qeLines.splice(i,1); if (!qeLines.length) qeLines.push({so:'', truck:'4W', qty:0}); renderQE(); }
+function saveQEdit(){
+  const q = queue.find(x=>x.id===qeId); if (!q) return document.getElementById('qeDlg').close();
+  const type = document.getElementById('qe-type').value, ship = document.getElementById('qe-ship').value.trim(), dest = document.getElementById('qe-dest').value;
+  if (!ship) return alert('Enter a Shipment No.');
+  if (!dest) return alert('Select a destination / route.');
+  const ls = qeLines.filter(l=>l.qty > 0 || String(l.so||'').trim()).map(l=>({so:String(l.so||'').trim(), truck:l.truck, qty:l.qty}));
+  if (!ls.some(l=>l.qty > 0)) return alert('Add at least one line with a quantity.');
+  const k = qKey(dest, ship, ls);
+  const other = new Set([...queue.filter(x=>x.id!==qeId).map(x=>qKey(x.dest, x.shipment_no, x.lines)), ...entries.map(e=>qKey(e.dest, e.shipment_no, e.lines))]);
+  if (other.has(k)) return alert('Another pending item or logged record already uses this SO / DR (or shipment) number.');
+  q.type = type; q.shipment_no = ship; q.dest = dest; q.lines = ls;
+  if (q.mode === 'custom'){ q.shares = []; q.share1 = null; }   // total may have changed: back to an even seed
+  persist(); renderQueue(); document.getElementById('qeDlg').close();
+}
+
 /* paste from Excel / SAP: TYPE, SHIPMENT, DESTINATION/ROUTE, SO / DR, TRUCK TYPE, QTY */
 function parseQueueText(text){
   const raw = text.replace(/^\ufeff/,'').split(/\r?\n/).filter(l=>l.trim());
@@ -1197,7 +1273,7 @@ function renderRoster(){
 }
 
 /* ---------- TABS ---------- */
-const GATED = ['breaks','rates'];
+const GATED = ['breaks','rates','routes'];
 let unlocked = false, pendingTab = null, pendingAct = null;
 function showTab(k){
   if (GATED.includes(k) && !unlocked){ askPass(k); return; }
@@ -1286,7 +1362,7 @@ function renderChips(){
   const cur = document.getElementById('filter-dest').value, cnt = {};
   entries.forEach(e=>{ if (e.dest) cnt[e.dest] = (cnt[e.dest]||0)+1; });
   const chip = (v,n)=>`<button class="chip ${cur===v?'on':''}" ${v?`style="--c:${DEST_COL[v]}"`:''} onclick="setDest('${v}')">${v||'ALL'}<b>${n}</b></button>`;
-  document.getElementById('dchips').innerHTML = chip('',entries.length) + DESTS.map(d=>chip(d,cnt[d]||0)).join('');
+  document.getElementById('dchips').innerHTML = chip('',entries.length) + allDests().map(d=>chip(d,cnt[d]||0)).join('');
 }
 let logDate = 'recent', logStatus = 'all', logLimit = 150;
 const weekStartKey = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7)); return dayKey(d); };
@@ -1841,7 +1917,7 @@ const anLab = k => k.slice(5).replace('-','/');
 const kpi = (l,v,c)=>`<div class="kpi"><span>${l}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
 const C = (h, c, s) => ({h, c: c == null ? h : c, s});
 const byGroup = (list, key) => { const m = new Map(); list.forEach(e=>{ const k = key(e); if (k) m.set(k, (m.get(k)||[]).concat(e)); }); return [...m.entries()]; };
-const destGroups = L => DESTS.map(d=>[d, L.filter(e=>e.dest===d)]).filter(g=>g[1].length);
+const destGroups = L => allDests().map(d=>[d, L.filter(e=>e.dest===d)]).filter(g=>g[1].length);
 const hourBuckets = (list, f) => { const h = Array.from({length:24}, (_,i)=>({l:pad(i), a:0})); list.forEach(e=>{ h[new Date(f(e)).getHours()].a++; }); return h; };
 function anTable(head, rows){
   return `<div class="scroll" style="max-height:none"><table><thead><tr>${head.map((h,i)=>`<th${i?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>` +
@@ -1946,6 +2022,57 @@ function exportAnalyticsCSV(){
   download(`analytics-${anView}-${new Date().toISOString().slice(0,10)}.csv`, '﻿'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
 }
 
+/* ---------- ROUTES (destinations) ---------- */
+const routeUse = n => ({e: entries.filter(x=>x.dest===n).length, q: queue.filter(x=>x.dest===n).length});
+function renderRoutes(){
+  document.getElementById('rt-badge').textContent = DESTS.length;
+  document.getElementById('rt-list').innerHTML = DESTS.map((n,i)=>{ const u = routeUse(n);
+    return `<div class="brk">${destTag(n)}<span class="note">${u.e} logged · ${u.q} pending</span><button onclick="renameRoute(${i})" aria-label="Rename ${esc(n)}" title="Rename">✎</button><button class="x" onclick="removeRoute(${i})" aria-label="Delete ${esc(n)}">✕</button></div>`; }).join('')
+    || '<span class="note">No routes — add one above.</span>';
+  fillDestSelects();
+}
+const cleanRoute = v => cleanName(v).toUpperCase().slice(0, 30);
+function addRoute(){
+  const el = document.getElementById('rt-name');
+  const names = el.value.split(/[,;\n]+/).map(cleanRoute).filter(Boolean);
+  if (!names.length) return;
+  const dup = []; let add = 0;
+  names.forEach(n=>{ if (DESTS.includes(n)) dup.push(n); else { DESTS.push(n); add++; } });
+  if (add){ persist(); renderRoutes(); renderLog(); }
+  if (dup.length) alert(`Already on the list: ${[...new Set(dup)].join(', ')}.`);
+  el.value = ''; el.focus();
+}
+function renameRoute(i){
+  const old = DESTS[i]; if (old == null) return;
+  const v = prompt(`Rename route "${old}" to:`, old); if (v === null) return;
+  const n = cleanRoute(v); if (!n || n === old) return;
+  if (DESTS.some((r,j)=>j!==i && r === n)) return alert(`${n} is already on the list.`);
+  const ents = entries.filter(x=>x.dest===old), qs = queue.filter(x=>x.dest===old);
+  if (!confirm(`Rename "${old}" to "${n}"?\n\nThis also updates ${ents.length} logged record(s) and ${qs.length} pending item(s).`)) return;
+  const now = new Date().toISOString();
+  ents.forEach(x=>{
+    const base = `${old}-${x.shipment_no}`, ref = String(x.ref || '');
+    x.dest = n; x.updatedAt = now; x.updatedBy = actor();
+    if (!x.lines.some(l=>l.so.trim()) && (ref === base || (ref.startsWith(base+'-') && /^\d+$/.test(ref.slice(base.length+1))))){ x.ref = ''; x.ref = makeRef(n, x.shipment_no, ''); }
+  });
+  qs.forEach(x=>{ x.dest = n; });
+  DESTS[i] = n;
+  const fd = document.getElementById('filter-dest'); if (fd.value === old) fd.value = n;
+  persist(); renderRoutes(); renderLog(); renderQueue();
+}
+function removeRoute(i){
+  const n = DESTS[i]; if (n == null) return;
+  if (DESTS.length <= 1) return alert('Keep at least one route.');
+  const u = routeUse(n);
+  if (!confirm(`Delete route "${n}"?\n\n` + (u.e || u.q ? `${u.e} logged record(s) and ${u.q} pending item(s) use it. They keep the name "${n}", but it will no longer be offered for new entries.` : 'It is not used by any record.'))) return;
+  DESTS.splice(i, 1);
+  persist(); renderRoutes(); renderLog();
+}
+function resetRoutes(){
+  if (!confirm('Reset the route list to the defaults? Records already logged are not changed.')) return;
+  DESTS = DEFAULT_DESTS.slice(); persist(); renderRoutes(); renderLog();
+}
+
 /* ---------- BREAKS ---------- */
 function addBreak(){
   const name = document.getElementById('bn').value.trim() || 'Break';
@@ -1995,7 +2122,7 @@ function exportCSV(){
   download(`picking-target-log-${new Date().toISOString().slice(0,10)}.csv`, '\ufeff'+csv, 'text/csv');
 }
 function exportJSON(){
-  download(`picking-target-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify({entries, breaks, queue, roster, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin}}, null, 2), 'application/json');
+  download(`picking-target-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify({entries, breaks, queue, roster, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin, routes:DESTS}}, null, 2), 'application/json');
 }
 /* ---- Import: CSV (from Export CSV) or JSON (from Backup) ---- */
 const unq = v => String(v ?? '').trim().replace(/^="(.*)"$/, '$1');   // undo Excel-text wrapper ="123456"
@@ -2151,6 +2278,7 @@ function cleanCfg(key, d){
     if (!d || typeof d !== 'object') return null;
     const nm = (o, keys) => { const out = {}; keys.forEach(k => { const n = Number(o && o[k]); if (n > 0 && isFinite(n)) out[k] = n; }); return out; };
     const s = { rates: nm(d.rates, TRUCKS), vrates: nm(d.vrates, TRUCKS) };
+    if (Array.isArray(d.routes)) s.routes = [...new Set(d.routes.map(x => cleanName(sStr(x, 30)).toUpperCase()).filter(Boolean))].slice(0, 100);
     ['minMin', 'workHrs', 'minVal'].forEach(k => { const n = Number(d[k]); if (n > 0 && isFinite(n)) s[k] = n; });
     return s;
   }
@@ -2160,12 +2288,13 @@ function normCfg(key, d){
   if (d == null) return null;
   if (key !== 'settings') return d;
   return { rates: Object.assign({}, DEFAULT_RATES, d.rates), minMin: d.minMin > 0 ? d.minMin : DEFAULT_MIN, workHrs: d.workHrs > 0 ? d.workHrs : DEFAULT_WORK_HRS,
-           vrates: Object.assign({}, DEFAULT_VRATES, d.vrates), minVal: d.minVal > 0 ? d.minVal : DEFAULT_VMIN };
+           vrates: Object.assign({}, DEFAULT_VRATES, d.vrates), minVal: d.minVal > 0 ? d.minVal : DEFAULT_VMIN,
+           routes: Array.isArray(d.routes) && d.routes.length ? d.routes : DEFAULT_DESTS.slice() };
 }
 function setCfg(key, d){
   if (key === 'roster') roster = d.slice();
   else if (key === 'breaks') breaks = d;
-  else if (key === 'settings'){ rates = Object.assign({}, DEFAULT_RATES, d.rates); minTargetMin = d.minMin; workHrs = d.workHrs; vrates = Object.assign({}, DEFAULT_VRATES, d.vrates); minValMin = d.minVal; }
+  else if (key === 'settings'){ rates = Object.assign({}, DEFAULT_RATES, d.rates); minTargetMin = d.minMin; workHrs = d.workHrs; vrates = Object.assign({}, DEFAULT_VRATES, d.vrates); minValMin = d.minVal; DESTS = d.routes.slice(); }
 }
 
 /* ---------- CLOUD SYNC v2 (Supabase RPC; supervisor actions checked on the server) ---------- */
@@ -2184,7 +2313,7 @@ const canon = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !A
 const hash53 = s => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
 const sig = o => { const t = canon(o); return hash53(t) + '.' + t.length; };
 const sigOld = o => { const t = canon(o); return hashStr(t) + '.' + t.length; };   // legacy signature, only for records an older version left in this browser
-const cfgNow = () => ({roster, breaks, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin}});
+const cfgNow = () => ({roster, breaks, settings:{rates, minMin:minTargetMin, workHrs, vrates, minVal:minValMin, routes:DESTS.slice()}});
 const getList = k => k === 'entry' ? entries : queue;
 const setList = (k, v) => { if (k === 'entry') entries = v; else queue = v; };
 const getMap = k => k === 'entry' ? snap.entries : snap.queue;
@@ -2223,7 +2352,7 @@ function refreshAll(){
   if (editing()){ needRender = true; return; }   // do not wipe a field someone is typing in; retry on the next cycle
   needRender = false;
   document.getElementById('p-work').value = workHrs;
-  renderLog(); renderRoster(); renderBreaks(); renderSettings(); preview();
+  renderLog(); renderRoster(); renderBreaks(); renderSettings(); renderRoutes(); preview();
 }
 function rowsDiff(list, map){
   const out = [], seen = new Set();
@@ -2233,7 +2362,7 @@ function rowsDiff(list, map){
 }
 function isDefaultCfg(k, v){
   if (Array.isArray(v)) return !v.length;
-  return k === 'settings' && TRUCKS.every(t=>v.rates[t] === DEFAULT_RATES[t]) && v.minMin === DEFAULT_MIN && v.workHrs === DEFAULT_WORK_HRS && TRUCKS.every(t=>v.vrates[t] === DEFAULT_VRATES[t]) && v.minVal === DEFAULT_VMIN;
+  return k === 'settings' && TRUCKS.every(t=>v.rates[t] === DEFAULT_RATES[t]) && v.minMin === DEFAULT_MIN && v.workHrs === DEFAULT_WORK_HRS && TRUCKS.every(t=>v.vrates[t] === DEFAULT_VRATES[t]) && v.minVal === DEFAULT_VMIN && canon(v.routes) === canon(DEFAULT_DESTS);
 }
 function cfgDiff(){
   const c = cfgNow(), out = [];
@@ -2573,7 +2702,7 @@ window.addEventListener('offline', ()=>{ markOffline(); setSync(false, 'Offline 
   applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
   { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t === 'summary' ? 'perf' : _t); }
   document.getElementById('p-work').value = workHrs;
-  fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); setAnRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
+  fillDestSelects(); onTypeChange(); renderRoutes(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); setAnRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
   { const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
   updateLock(); syncNow(); rtConnect(); pollLoop();
   setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
