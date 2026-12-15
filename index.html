@@ -388,29 +388,18 @@
 
   <!-- ANALYTICS -->
   <div class="card pane" data-pane="analytics">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <div class="seg" id="an-view" role="group" aria-label="Analytics view"></div>
+      <button class="csv" onclick="guard(exportAnalyticsCSV)" title="Password required">🔒 ⬇ Export CSV</button>
+    </div>
     <div class="row" style="justify-content:space-between;margin-bottom:12px">
       <div class="chips" id="an-range"></div>
       <div class="row">
         <div><label>From</label><input type="date" id="an-from" oninput="setAnCustom()" style="width:140px"></div>
         <div><label>To</label><input type="date" id="an-to" oninput="setAnCustom()" style="width:140px"></div>
-        <button class="csv" onclick="guard(exportAnalyticsCSV)" title="Password required">🔒 ⬇ Export CSV</button>
       </div>
     </div>
-    <div class="kpis" id="an-kpis"></div>
-    <div class="angrid" style="margin-top:12px">
-      <div class="ancard"><h2>Picked qty per day</h2><div id="an-daily"></div></div>
-      <div class="ancard"><h2>Speed % per day <span class="note">(100% = on target)</span></h2><div id="an-speed"></div></div>
-      <div class="ancard"><h2>Qty by destination</h2><div id="an-dest"></div></div>
-      <div class="ancard"><h2>Qty by truck type</h2><div id="an-truck"></div></div>
-      <div class="ancard"><h2>Pickings started by hour of day</h2><div id="an-hour"></div></div>
-      <div class="ancard"><h2>Validation wait <span class="note">(picking end → validation start)</span></h2><div id="an-vlag"></div></div>
-    </div>
-    <h2 style="margin-top:16px">By destination</h2>
-    <div class="scroll" style="max-height:none"><table>
-      <thead><tr><th>Destination</th><th class="num">Pickings</th><th class="num">Qty</th><th class="num">Target hrs</th><th class="num">Rendered hrs</th><th class="num">Speed %</th><th class="num">On-time %</th><th class="num">Avg validation min</th></tr></thead>
-      <tbody id="an-table"></tbody>
-    </table></div>
-    <p class="note" style="margin-top:10px">Range applies to the picking start date. <b>Speed</b> = target ÷ rendered time (finished pickings). <b>On-time</b> = finished at or before the target end. <b>Qty/hr</b> = picked qty ÷ rendered hours. <b>Validation wait</b> = time a finished picking waited before validation started. Open and unvalidated items are shown in the counts but excluded from speed.</p>
+    <div id="an-body"></div>
   </div>
 
   <!-- LOG -->
@@ -1747,9 +1736,11 @@ function exportPerfCSV(){
 }
 
 
-/* ---------- ANALYTICS ---------- */
-let anRange = 'month';
+/* ---------- ANALYTICS (Picking · Validation · Picking → Validation) ---------- */
+let anRange = 'month', anView = 'pick', anLast = null;
 const AN_RANGES = [['today','Today'],['7d','Last 7 days'],['month','This month'],['all','All time']];
+const AN_VIEWS = [['pick','Picking'],['val','Validation'],['both','Picking → Validation']];
+const AN_COL = {pick:'var(--blue)', wait:'var(--amber)', val:'var(--green)'};
 function anBounds(){
   const now = new Date(), today = dayKey(now);
   if (anRange === 'today') return [today, today];
@@ -1764,11 +1755,17 @@ function setAnRange(r){
   renderAnalytics();
 }
 function setAnCustom(){ anRange = 'custom'; renderAnalytics(); }
+function setAnView(v){ anView = v; renderAnalytics(); }
 const anAvg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
 const anSum = (a, f) => a.reduce((s,e)=>s+(f(e)||0),0);
+const dk = iso => dayKey(new Date(iso));
+const mn = v => v == null ? '—' : hm(v);
 const anSpeed = list => { const d = list.filter(e=>e.end && e.rendered_min > 0); const r = anSum(d, e=>e.rendered_min); return r > 0 ? anSum(d, e=>e.target_min)/r*100 : null; };
 const anOnTime = list => { const d = list.filter(e=>e.end); return d.length ? d.filter(e=>new Date(e.end) <= new Date(e.target_end)).length/d.length*100 : null; };
+const anVSpeed = list => { const d = list.filter(e=>e.val_end && e.val_min > 0); const r = anSum(d, e=>e.val_min); return r > 0 ? anSum(d, valTargetOf)/r*100 : null; };
+const anVOnTarget = list => { const d = list.filter(e=>e.val_end && e.val_min != null); return d.length ? d.filter(e=>e.val_min <= valTargetOf(e)).length/d.length*100 : null; };
 const anLag = e => (e.end && e.val_start) ? Math.max(0, (new Date(e.val_start) - new Date(e.end))/60000) : null;
+const anInRange = iso => { if (!iso) return false; const [a,b] = anBounds(), d = dk(iso); return d >= a && d <= b; };
 
 function anBars(items, two, colA, colB, fmtv){
   if (!items.length || !items.some(i=>i.a || i.b)) return '<div class="anempty">No data in this range.</div>';
@@ -1785,9 +1782,23 @@ function anBars(items, two, colA, colB, fmtv){
   });
   return `<svg class="ansvg" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
+/* stacked columns: parts = minutes per component */
+function anStack(items, cols, names){
+  if (!items.some(i=>i.p.some(v=>v>0))) return '<div class="anempty">No fully validated entries in this range.</div>';
+  const W=640, H=200, pl=44, pr=6, pt=8, pb=24, iw=W-pl-pr, ih=H-pt-pb;
+  const tot = i => i.p.reduce((a,b)=>a+b,0), max = Math.max(1, ...items.map(tot)), n = items.length, bw = iw/n, w = Math.max(3, bw*0.7), step = Math.ceil(n/12);
+  let g = '';
+  for (let k=0;k<=4;k++){ const y = pt+ih-ih*k/4; g += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl-4}" y="${y+3}" text-anchor="end">${hm(max*k/4)}</text>`; }
+  items.forEach((it,i)=>{
+    const x0 = pl + i*bw + bw/2 - w/2; let y = pt+ih;
+    it.p.forEach((v,j)=>{ if (v > 0){ const h = ih*v/max; y -= h; g += `<rect x="${x0}" y="${y}" width="${w}" height="${h}" style="fill:${cols[j]}"><title>${esc(it.l)} · ${names[j]} ${hm(v)}</title></rect>`; } });
+    if (i % step === 0) g += `<text x="${x0+w/2}" y="${H-8}" text-anchor="middle">${esc(it.l)}</text>`;
+  });
+  return `<svg class="ansvg" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
+}
 function anLine(items){
   const pts = items.filter(i=>i.v != null);
-  if (!pts.length) return '<div class="anempty">No finished pickings in this range.</div>';
+  if (!pts.length) return '<div class="anempty">No finished items in this range.</div>';
   const W=640, H=200, pl=40, pr=10, pt=8, pb=24, iw=W-pl-pr, ih=H-pt-pb, n = items.length;
   const max = Math.max(120, Math.ceil(Math.max(...pts.map(p=>p.v))/20)*20);
   const X = i => pl + (n>1 ? iw*i/(n-1) : iw/2), Y = v => pt+ih-ih*Math.min(v,max)/max, step = Math.ceil(n/12);
@@ -1809,77 +1820,130 @@ function anHBars(rows, fmtv){
   const max = Math.max(...rows.map(r=>r.v)), tot = rows.reduce((s,r)=>s+r.v,0);
   return rows.map(r=>`<div class="hb"><span title="${esc(r.l)}">${esc(r.l)}</span><div class="t"><i style="width:${r.v/max*100}%;background:${r.c}"></i></div><span class="v">${fmtv(r.v)} <span style="color:var(--mute)">${(r.v/tot*100).toFixed(0)}%</span></span></div>`).join('');
 }
-function anDays(list){
-  const [fa, fb] = anBounds(), keys = list.map(e=>dayKey(new Date(e.start))).sort();
+/* horizontal stacked rows: parts in minutes */
+function anStackH(rows, cols, names){
+  rows = rows.filter(r=>r.p.some(v=>v>0));
+  if (!rows.length) return '<div class="anempty">No fully validated entries in this range.</div>';
+  const max = Math.max(...rows.map(r=>r.p.reduce((a,b)=>a+b,0)));
+  return rows.map(r=>{ const t = r.p.reduce((a,b)=>a+b,0);
+    return `<div class="hb"><span title="${esc(r.l)}">${esc(r.l)}</span><div class="t" style="display:flex">${r.p.map((v,j)=>`<i style="width:${v/max*100}%;background:${cols[j]}" title="${names[j]} ${hm(v)}"></i>`).join('')}</div><span class="v">${hm(t)}</span></div>`; }).join('');
+}
+const anLeg = (names, cols) => `<div class="anleg">${names.map((n,i)=>`<span><i style="background:${cols[i]}"></i>${n}</span>`).join('')}</div>`;
+function anDays(keys){
   if (!keys.length) return [];
-  let a = fa === '0000-00-00' ? keys[0] : fa, b = fb === '9999-99-99' ? keys[keys.length-1] : fb;
+  const [fa, fb] = anBounds(), ks = keys.slice().sort();
+  const a = fa === '0000-00-00' ? ks[0] : fa, b = fb === '9999-99-99' ? ks[ks.length-1] : fb;
   const out = [], d = new Date(a+'T00:00'), end = new Date(b+'T00:00');
   while (d <= end && out.length < 400){ out.push(dayKey(d)); d.setDate(d.getDate()+1); }
-  return out.slice(-62);   // keep the chart readable: the latest 62 days
+  return out.slice(-62);
 }
-function anCollect(){
-  const [from, to] = anBounds();
-  return entries.filter(e=>{ const d = dayKey(new Date(e.start)); return d >= from && d <= to; });
+const anLab = k => k.slice(5).replace('-','/');
+const kpi = (l,v,c)=>`<div class="kpi"><span>${l}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
+const C = (h, c, s) => ({h, c: c == null ? h : c, s});
+const byGroup = (list, key) => { const m = new Map(); list.forEach(e=>{ const k = key(e); if (k) m.set(k, (m.get(k)||[]).concat(e)); }); return [...m.entries()]; };
+const destGroups = L => DESTS.map(d=>[d, L.filter(e=>e.dest===d)]).filter(g=>g[1].length);
+const hourBuckets = (list, f) => { const h = Array.from({length:24}, (_,i)=>({l:pad(i), a:0})); list.forEach(e=>{ h[new Date(f(e)).getHours()].a++; }); return h; };
+function anTable(head, rows){
+  return `<div class="scroll" style="max-height:none"><table><thead><tr>${head.map((h,i)=>`<th${i?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>` +
+    (rows.length ? rows.map(r=>`<tr>${r.map((c,i)=>`<td${i?' class="num"':''}${c.s?` style="${c.s}"`:''}>${c.h}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}" class="note" style="text-align:center;padding:20px">No entries in this range.</td></tr>`) + '</tbody></table></div>';
 }
-function renderAnalytics(){
-  const L = anCollect(), done = L.filter(e=>e.end);
-  document.getElementById('an-range').innerHTML = AN_RANGES.map(([k,l])=>`<button class="chip ${anRange===k?'on':''}" onclick="setAnRange('${k}')">${l}</button>`).join('');
-  const rendHrs = anSum(done, e=>e.rendered_min)/60, qty = anSum(done, e=>e.qty);
-  const sp = anSpeed(L), ot = anOnTime(L), lags = L.map(anLag).filter(v=>v!=null), vdone = L.filter(e=>e.val_end && e.val_min != null);
-  const vsp = anAvg(vdone.map(e=>e.val_speed_pct).filter(v=>v!=null));
-  const now = Date.now(), overdue = L.filter(e=>!e.end && now > new Date(e.target_end)).length;
-  const kpi = (l,v,c)=>`<div class="kpi"><span>${l}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
-  document.getElementById('an-kpis').innerHTML =
-    kpi('Entries', L.length) + kpi('Finished', done.length, 'var(--green)') + kpi('Picked qty', fmt(qty)) +
-    kpi('Qty / hr', rendHrs > 0 ? fmt(qty/rendHrs) : '—', 'var(--acc)') +
-    kpi('Speed %', pctTxt(sp), pctCol(sp)) + kpi('On-time %', pctTxt(ot), pctCol(ot)) +
-    kpi('Avg validation wait', lags.length ? hm(anAvg(lags)) : '—', 'var(--amber)') +
-    kpi('Validation speed %', pctTxt(vsp), pctCol(vsp)) +
-    kpi('Open overdue', overdue, overdue ? 'var(--rose)' : 'var(--mute)');
 
-  /* daily */
-  const days = anDays(L), lab = k => k.slice(5).replace('-','/');
-  const vl = entries.filter(e=>e.val_end);
-  document.getElementById('an-daily').innerHTML =
-    `<div class="anleg"><span><i style="background:var(--blue)"></i>Picked</span><span><i style="background:var(--green)"></i>Validated</span></div>` +
-    anBars(days.map(k=>({l:lab(k), a:anSum(done.filter(e=>dayKey(new Date(e.start))===k), e=>e.qty), b:anSum(vl.filter(e=>dayKey(new Date(e.val_end))===k), e=>e.qty)})), true, 'var(--blue)', 'var(--green)', v=>fmt(v)+' qty');
-  document.getElementById('an-speed').innerHTML = anLine(days.map(k=>({l:lab(k), v:anSpeed(done.filter(e=>dayKey(new Date(e.start))===k))})));
-
-  /* destination / truck */
-  const byDest = DESTS.map(d=>({l:d, v:anSum(L.filter(e=>e.dest===d), e=>e.qty), c:DEST_COL[d]}));
-  document.getElementById('an-dest').innerHTML = anHBars(byDest.sort((a,b)=>b.v-a.v), v=>fmt(v));
+/* ---- view 1: PICKING ---- */
+function anPick(){
+  const L = entries.filter(e=>anInRange(e.start)), done = L.filter(e=>e.end);
+  const rendHrs = anSum(done, e=>e.rendered_min)/60, qty = anSum(done, e=>e.qty), sp = anSpeed(L), ot = anOnTime(L), now = Date.now();
+  const overdue = L.filter(e=>!e.end && now > new Date(e.target_end)).length;
+  const kpis = kpi('Entries', L.length) + kpi('Finished', done.length, 'var(--green)') + kpi('Still open', L.length-done.length, 'var(--amber)') + kpi('Picked qty', fmt(qty)) +
+    kpi('Qty / hr', rendHrs > 0 ? fmt(qty/rendHrs) : '—', 'var(--acc)') + kpi('Speed %', pctTxt(sp), pctCol(sp)) + kpi('On-time %', pctTxt(ot), pctCol(ot)) + kpi('Open overdue', overdue, overdue ? 'var(--rose)' : 'var(--mute)');
+  const days = anDays(L.map(e=>dk(e.start)));
+  const dayRows = days.map(k=>{ const x = L.filter(e=>dk(e.start)===k), d = x.filter(e=>e.end); return {k, n:x.length, f:d.length, q:anSum(d,e=>e.qty), s:anSpeed(x), o:anOnTime(x)}; });
   const tq = {}; L.forEach(e=>e.lines.forEach(l=>{ tq[l.truck] = (tq[l.truck]||0) + (l.qty||0); }));
-  document.getElementById('an-truck').innerHTML = anHBars(TRUCKS.map(t=>({l:t, v:tq[t]||0, c:'var(--acc)'})).sort((a,b)=>b.v-a.v), v=>fmt(v));
+  const cards = [
+    ['Picked qty per day', anBars(dayRows.map(r=>({l:anLab(r.k), a:r.q})), false, 'var(--blue)', null, v=>fmt(v)+' qty')],
+    ['Speed % per day <span class="note">(100% = on target)</span>', anLine(dayRows.map(r=>({l:anLab(r.k), v:r.s})))],
+    ['Qty by destination', anHBars(destGroups(L).map(([d,x])=>({l:d, v:anSum(x,e=>e.qty), c:DEST_COL[d]})).sort((a,b)=>b.v-a.v), fmt)],
+    ['Qty by truck type', anHBars(TRUCKS.map(t=>({l:t, v:tq[t]||0, c:'var(--acc)'})).sort((a,b)=>b.v-a.v), fmt)],
+    ['Qty by picker', anHBars(byGroup(done, e=>e.picker).map(([n,x])=>({l:n, v:anSum(x,e=>e.qty), c:'var(--blue)'})).sort((a,b)=>b.v-a.v).slice(0,10), fmt)],
+    ['Pickings started by hour of day', anBars(hourBuckets(L, e=>e.start), false, 'var(--amber)', null, v=>v+' picking(s)')]
+  ];
+  const th = ['Destination','Pickings','Qty','Target hrs','Rendered hrs','Speed %','On-time %'];
+  const rows = destGroups(L).map(([d,x])=>{ const dn = x.filter(e=>e.end), s = anSpeed(x), o = anOnTime(x);
+    return [C(destTag(d), d), C(x.length), C(fmt(anSum(x,e=>e.qty))), C(fh(anSum(dn,e=>e.target_min))), C(fh(anSum(dn,e=>e.rendered_min))), C(`<b>${pctTxt(s)}</b>`, pctTxt(s), `color:${pctCol(s)}`), C(`<b>${pctTxt(o)}</b>`, pctTxt(o), `color:${pctCol(o)}`)]; }).sort((a,b)=>parseInt(b[2].h.replace(/,/g,''))-parseInt(a[2].h.replace(/,/g,'')));
+  const note = 'Range = picking <b>start</b> date. <b>Speed</b> = target ÷ rendered time (finished pickings). <b>On-time</b> = finished at or before the target end. <b>Qty/hr</b> = picked qty ÷ rendered hours.';
+  return {kpis, cards, th, rows, note, daily:{head:['Date','Entries','Finished','Picked Qty','Speed %','On-time %'], rows:dayRows.map(r=>[r.k, r.n, r.f, r.q, r.s==null?'':r.s.toFixed(1), r.o==null?'':r.o.toFixed(1)])}};
+}
 
-  /* hour of day */
-  const hrs = Array.from({length:24}, (_,h)=>({l:pad(h), a:0}));
-  L.forEach(e=>{ hrs[new Date(e.start).getHours()].a++; });
-  document.getElementById('an-hour').innerHTML = anBars(hrs, false, 'var(--amber)', null, v=>v+' picking(s)');
+/* ---- view 2: VALIDATION ---- */
+function anVal(){
+  const L = entries.filter(e=>e.val_start && anInRange(e.val_start)), done = L.filter(e=>e.val_end && e.val_min != null), run = L.filter(e=>!e.val_end);
+  const waiting = entries.filter(e=>needsVal(e) && !e.val_start).length;
+  const hrs = anSum(done, e=>e.val_min)/60, qty = anSum(done, e=>e.qty), sp = anVSpeed(L), ot = anVOnTarget(L);
+  const kpis = kpi('Validations', L.length) + kpi('Finished', done.length, 'var(--green)') + kpi('In progress', run.length, 'var(--amber)') + kpi('Waiting now', waiting, waiting ? 'var(--amber)' : 'var(--mute)') +
+    kpi('Validated qty', fmt(qty)) + kpi('Qty / hr', hrs > 0 ? fmt(qty/hrs) : '—', 'var(--acc)') + kpi('Speed %', pctTxt(sp), pctCol(sp)) + kpi('On-target %', pctTxt(ot), pctCol(ot)) + kpi('Avg validation', done.length ? mn(anAvg(done.map(e=>e.val_min))) : '—', 'var(--blue)');
+  const days = anDays(L.map(e=>dk(e.val_start)));
+  const dayRows = days.map(k=>{ const x = L.filter(e=>dk(e.val_start)===k), d = x.filter(e=>e.val_end); return {k, n:x.length, f:d.length, q:anSum(d,e=>e.qty), s:anVSpeed(x), o:anVOnTarget(x)}; });
+  const bk = [['< 5 min',0,5],['5–10',5,10],['10–20',10,20],['20–30',20,30],['30–60',30,60],['> 1 h',60,1e9]];
+  const cards = [
+    ['Validated qty per day', anBars(dayRows.map(r=>({l:anLab(r.k), a:r.q})), false, 'var(--green)', null, v=>fmt(v)+' qty')],
+    ['Validation speed % per day <span class="note">(100% = on target)</span>', anLine(dayRows.map(r=>({l:anLab(r.k), v:r.s})))],
+    ['Validated qty by destination', anHBars(destGroups(done).map(([d,x])=>({l:d, v:anSum(x,e=>e.qty), c:DEST_COL[d]})).sort((a,b)=>b.v-a.v), fmt)],
+    ['Validated qty by validator', anHBars(byGroup(done, e=>e.val_by).map(([n,x])=>({l:n, v:anSum(x,e=>e.qty), c:'var(--green)'})).sort((a,b)=>b.v-a.v).slice(0,10), fmt)],
+    ['Validation duration', anHBars(bk.map(([l,a,b])=>({l, v:done.filter(e=>e.val_min>=a && e.val_min<b).length, c:'var(--green)'})), v=>v+' val.')],
+    ['Validations started by hour of day', anBars(hourBuckets(L, e=>e.val_start), false, 'var(--amber)', null, v=>v+' validation(s)')]
+  ];
+  const th = ['Destination','Validations','Qty','Target min','Actual min','Speed %','On-target %','Avg min'];
+  const rows = destGroups(L).map(([d,x])=>{ const dn = x.filter(e=>e.val_end && e.val_min != null), s = anVSpeed(x), o = anVOnTarget(x), av = anAvg(dn.map(e=>e.val_min));
+    return [C(destTag(d), d), C(x.length), C(fmt(anSum(x,e=>e.qty))), C(f1(anSum(dn,valTargetOf))), C(f1(anSum(dn,e=>e.val_min))), C(`<b>${pctTxt(s)}</b>`, pctTxt(s), `color:${pctCol(s)}`), C(`<b>${pctTxt(o)}</b>`, pctTxt(o), `color:${pctCol(o)}`), C(av==null?'—':f1(av))]; }).sort((a,b)=>parseInt(b[2].h.replace(/,/g,''))-parseInt(a[2].h.replace(/,/g,'')));
+  const note = 'Range = validation <b>start</b> date. <b>Speed</b> = validation target ÷ actual validation time. <b>On-target</b> = validation took no longer than its target. <b>Waiting now</b> = finished pickings not yet started for validation (all dates).';
+  return {kpis, cards, th, rows, note, daily:{head:['Date','Validations','Finished','Validated Qty','Speed %','On-target %'], rows:dayRows.map(r=>[r.k, r.n, r.f, r.q, r.s==null?'':r.s.toFixed(1), r.o==null?'':r.o.toFixed(1)])}};
+}
 
-  /* validation wait buckets */
-  const bk = [['< 5 min',0,5],['5–15',5,15],['15–30',15,30],['30–60',30,60],['1–2 h',60,120],['> 2 h',120,1e9]];
-  const lagRows = bk.map(([l,a,b])=>({l, v:lags.filter(m=>m>=a && m<b).length, c:'var(--amber)'}));
-  document.getElementById('an-vlag').innerHTML = anHBars(lagRows, v=>v+' pick.');
+/* ---- view 3: PICKING → VALIDATION (end to end) ----
+   cycle = picking time + wait for validation + validation time */
+function anBoth(){
+  const L = entries.filter(e=>anInRange(e.start));
+  const M = L.filter(e=>e.val_end && e.rendered_min != null && e.val_min != null).map(e=>({e, p:e.rendered_min, w:anLag(e)||0, v:e.val_min})).map(m=>Object.assign(m, {c:m.p+m.w+m.v}));
+  const av = f => M.length ? anAvg(M.map(f)) : null;
+  const ap = av(m=>m.p), aw = av(m=>m.w), avl = av(m=>m.v), ac = av(m=>m.c), share = ac > 0 ? aw/ac*100 : null;
+  const open = L.filter(e=>!e.end).length, wait = L.filter(e=>e.end && !e.val_start).length, running = L.filter(e=>e.val_start && !e.val_end).length;
+  const kpis = kpi('Entries', L.length) + kpi('Fully validated', M.length, 'var(--green)') + kpi('Still in pipeline', L.length - M.length, 'var(--amber)') + kpi('Validated qty', fmt(anSum(M, m=>m.e.qty))) +
+    kpi('Avg cycle', mn(ac), 'var(--acc)') + kpi('Avg picking', mn(ap), AN_COL.pick) + kpi('Avg wait', mn(aw), AN_COL.wait) + kpi('Avg validation', mn(avl), AN_COL.val) +
+    kpi('Waiting share', share==null ? '—' : share.toFixed(0)+'%', share > 30 ? 'var(--rose)' : 'var(--mute)');
+  const days = anDays(L.map(e=>dk(e.start)));
+  const dayRows = days.map(k=>{ const x = M.filter(m=>dk(m.e.start)===k); const a = f => x.length ? anAvg(x.map(f)) : 0; return {k, n:x.length, p:a(m=>m.p), w:a(m=>m.w), v:a(m=>m.v), q:anSum(x,m=>m.e.qty)}; });
+  const names = ['Picking','Wait','Validation'], cols = [AN_COL.pick, AN_COL.wait, AN_COL.val];
+  const bk = [['< 30 min',0,30],['30–60',30,60],['1–2 h',60,120],['2–4 h',120,240],['4–8 h',240,480],['> 8 h',480,1e9]];
+  const picked = L.filter(e=>e.end), vd = entries.filter(e=>e.val_end);
+  const cards = [
+    ['Pipeline status <span class="note">(entries in range)</span>', anHBars([{l:'Picking', v:open, c:AN_COL.pick},{l:'Awaiting validation', v:wait, c:AN_COL.wait},{l:'Validating', v:running, c:'var(--acc)'},{l:'Validated', v:M.length + L.filter(e=>e.val_end && !(e.rendered_min != null && e.val_min != null)).length, c:AN_COL.val}], v=>v)],
+    ['Average cycle per day <span class="note">(picking + wait + validation)</span>', anLeg(names, cols) + anStack(dayRows.map(r=>({l:anLab(r.k), p:[r.p, r.w, r.v]})), cols, names)],
+    ['Cycle time by destination', anLeg(names, cols) + anStackH(destGroups(M.map(m=>m.e)).map(([d,x])=>{ const ms = M.filter(m=>m.e.dest===d); return {l:d, p:[anAvg(ms.map(m=>m.p)), anAvg(ms.map(m=>m.w)), anAvg(ms.map(m=>m.v))]}; }), cols, names)],
+    ['Total cycle distribution', anHBars(bk.map(([l,a,b])=>({l, v:M.filter(m=>m.c>=a && m.c<b).length, c:'var(--acc)'})), v=>v+' entries')],
+    ['Picked vs validated qty per day', anLeg(['Picked','Validated'], [AN_COL.pick, AN_COL.val]) + anBars(days.map(k=>({l:anLab(k), a:anSum(picked.filter(e=>dk(e.start)===k), e=>e.qty), b:anSum(vd.filter(e=>dk(e.val_end)===k), e=>e.qty)})), true, AN_COL.pick, AN_COL.val, v=>fmt(v)+' qty')],
+    ['Validation wait', anHBars([['< 5 min',0,5],['5–15',5,15],['15–30',15,30],['30–60',30,60],['1–2 h',60,120],['> 2 h',120,1e9]].map(([l,a,b])=>({l, v:M.filter(m=>m.w>=a && m.w<b).length, c:AN_COL.wait})), v=>v+' entries')]
+  ];
+  const th = ['Destination','Validated entries','Qty','Avg picking min','Avg wait min','Avg validation min','Avg cycle min','Waiting share'];
+  const rows = destGroups(L).map(([d,x])=>{ const ms = M.filter(m=>m.e.dest===d), a = f => ms.length ? anAvg(ms.map(f)) : null, c = a(m=>m.c), w = a(m=>m.w), sh = c > 0 ? w/c*100 : null, F = v => v==null ? '—' : f1(v);
+    return [C(destTag(d), d), C(ms.length), C(fmt(anSum(ms,m=>m.e.qty))), C(F(a(m=>m.p))), C(F(w)), C(F(a(m=>m.v))), C(`<b>${F(c)}</b>`, F(c)), C(sh==null?'—':sh.toFixed(0)+'%')]; }).sort((a,b)=>b[1].h-a[1].h);
+  const note = 'Only entries that are <b>fully validated</b> count toward cycle times; range = picking <b>start</b> date. <b>Cycle</b> = picking time + wait (picking end → validation start) + validation time. <b>Waiting share</b> = wait ÷ cycle.';
+  return {kpis, cards, th, rows, note, daily:{head:['Date','Validated Entries','Validated Qty','Avg Picking Min','Avg Wait Min','Avg Validation Min','Avg Cycle Min'], rows:dayRows.map(r=>[r.k, r.n, r.q, r.p.toFixed(1), r.w.toFixed(1), r.v.toFixed(1), (r.p+r.w+r.v).toFixed(1)])}};
+}
 
-  /* destination table */
-  const rows = DESTS.map(d=>{
-    const x = L.filter(e=>e.dest===d); if (!x.length) return null;
-    const dn = x.filter(e=>e.end), vm = x.filter(e=>e.val_min != null).map(e=>e.val_min), s = anSpeed(x), o = anOnTime(x);
-    return {d, n:x.length, q:anSum(x,e=>e.qty), t:anSum(dn,e=>e.target_min), r:anSum(dn,e=>e.rendered_min), s, o, v:anAvg(vm)};
-  }).filter(Boolean).sort((a,b)=>b.q-a.q);
-  document.getElementById('an-table').innerHTML = rows.length ? rows.map(r=>`<tr><td>${destTag(r.d)}</td><td class="num">${r.n}</td><td class="num">${fmt(r.q)}</td><td class="num">${fh(r.t)}</td><td class="num">${fh(r.r)}</td>
-    <td class="num" style="color:${pctCol(r.s)}"><b>${pctTxt(r.s)}</b></td><td class="num" style="color:${pctCol(r.o)}"><b>${pctTxt(r.o)}</b></td><td class="num">${r.v==null?'—':f1(r.v)}</td></tr>`).join('')
-    : '<tr><td colspan="8" class="note" style="text-align:center;padding:20px">No entries in this range.</td></tr>';
+function renderAnalytics(){
+  document.getElementById('an-range').innerHTML = AN_RANGES.map(([k,l])=>`<button class="chip ${anRange===k?'on':''}" onclick="setAnRange('${k}')">${l}</button>`).join('');
+  document.getElementById('an-view').innerHTML = AN_VIEWS.map(([k,l])=>`<button type="button" class="${anView===k?'on':''}" onclick="setAnView('${k}')">${l}</button>`).join('');
+  const V = anLast = (anView === 'val' ? anVal : anView === 'both' ? anBoth : anPick)();
+  document.getElementById('an-body').innerHTML = `<div class="kpis">${V.kpis}</div>
+    <div class="angrid" style="margin-top:12px">${V.cards.map(([t,h])=>`<div class="ancard"><h2>${t}</h2>${h}</div>`).join('')}</div>
+    <h2 style="margin-top:16px">By destination</h2>${anTable(V.th, V.rows)}
+    <p class="note" style="margin-top:10px">${V.note}</p>`;
 }
 function exportAnalyticsCSV(){
-  const L = anCollect(); if (!L.length) return alert('No entries in this range.');
-  const done = L.filter(e=>e.end), days = anDays(L), vl = entries.filter(e=>e.val_end), r1 = v => v==null ? '' : v.toFixed(1);
-  const out = [[`Analytics — ${anRange} (${anBounds().join(' to ')})`], [], ['Date','Entries','Finished','Picked Qty','Validated Qty','Speed %','On-time %']];
-  days.forEach(k=>{ const x = L.filter(e=>dayKey(new Date(e.start))===k), d = x.filter(e=>e.end);
-    out.push([k, x.length, d.length, anSum(d,e=>e.qty), anSum(vl.filter(e=>dayKey(new Date(e.val_end))===k),e=>e.qty), r1(anSpeed(x)), r1(anOnTime(x))]); });
-  out.push([], ['Destination','Pickings','Qty','Target Hrs','Rendered Hrs','Speed %','On-time %']);
-  DESTS.forEach(d=>{ const x = L.filter(e=>e.dest===d); if (x.length) out.push([d, x.length, anSum(x,e=>e.qty), fh(anSum(x.filter(e=>e.end),e=>e.target_min)), fh(anSum(x.filter(e=>e.end),e=>e.rendered_min)), r1(anSpeed(x)), r1(anOnTime(x))]); });
-  download(`analytics-${new Date().toISOString().slice(0,10)}.csv`, '﻿'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
+  renderAnalytics(); const V = anLast;
+  if (!V.daily.rows.length && !V.rows.length) return alert('No entries in this range.');
+  const label = AN_VIEWS.find(v=>v[0]===anView)[1];
+  const out = [[`Analytics — ${label} — ${anRange} (${anBounds().join(' to ')})`], [], V.daily.head, ...V.daily.rows, [], V.th, ...V.rows.map(r=>r.map(c=>c.c))];
+  download(`analytics-${anView}-${new Date().toISOString().slice(0,10)}.csv`, '﻿'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
 }
 
 /* ---------- BREAKS ---------- */
