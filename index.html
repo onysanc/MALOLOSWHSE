@@ -221,6 +221,21 @@
   #strip .kpi b{font-size:16px}
   /* each card list scrolls on its own */
   .duo .cards{max-height:40vh;overflow:auto;align-content:start}
+
+  /* analytics */
+  .angrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
+  @media(max-width:480px){.angrid{grid-template-columns:minmax(0,1fr)}}
+  .ancard{background:var(--in);border:1px solid var(--line);border-radius:4px;padding:10px 12px;min-width:0}
+  .ancard h2{margin:0 0 8px}
+  .ansvg{width:100%;height:auto;display:block}
+  .ansvg text{fill:var(--mute);font:10px ui-monospace,monospace}
+  .hb{display:grid;grid-template-columns:90px 1fr 112px;gap:8px;align-items:center;margin:5px 0;font-size:12px}
+  .hb .t{height:12px;background:var(--btn);border-radius:3px;overflow:hidden}
+  .hb .t i{display:block;height:100%;border-radius:3px}
+  .hb .v{font-family:ui-monospace,monospace;text-align:right;white-space:nowrap}
+  .anleg{display:flex;gap:12px;font-size:11px;color:var(--mute);margin-bottom:4px}
+  .anleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+  .anempty{padding:28px 0;text-align:center;color:var(--mute);font-size:12px}
 </style>
 </head>
 <body>
@@ -235,6 +250,7 @@
     <button class="tab" data-tab="ops" onclick="showTab('ops')">📦 Pickings</button>
     <button class="tab" data-tab="log" onclick="showTab('log')">📋 Log entries <span class="badge" id="l-badge"></span></button>
     <button class="tab" data-tab="perf" onclick="showTab('perf')">🏆 Performance <span class="badge" id="perf-badge"></span></button>
+    <button class="tab" data-tab="analytics" onclick="showTab('analytics')">📊 Analytics</button>
     <button class="tab" data-tab="pickers" onclick="showTab('pickers')">👷 Pickers <span class="badge" id="pk-badge"></span></button>
     <button class="tab" data-tab="breaks" onclick="showTab('breaks')">🔒 Break windows <span class="badge" id="b-badge"></span></button>
     <button class="tab" data-tab="rates" onclick="showTab('rates')">🔒 Target rates (qty/hr) <span class="badge" id="r-badge"></span></button>
@@ -368,6 +384,33 @@
       <b>Overall</b> = Speed × Productivity. Colors: green ≥ 100%, amber 80–99%, red &lt; 80%.
       Only finished pickings and finished validations count (validation is credited to the validator); breaks are already removed from rendered time, and overlapping pickings / validations by the same person on the same day are counted once.
       A day counts as worked if the person finished at least one picking or validation that day. Click a row to see the day-by-day breakdown.</p>
+  </div>
+
+  <!-- ANALYTICS -->
+  <div class="card pane" data-pane="analytics">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <div class="chips" id="an-range"></div>
+      <div class="row">
+        <div><label>From</label><input type="date" id="an-from" oninput="setAnCustom()" style="width:140px"></div>
+        <div><label>To</label><input type="date" id="an-to" oninput="setAnCustom()" style="width:140px"></div>
+        <button class="csv" onclick="guard(exportAnalyticsCSV)" title="Password required">🔒 ⬇ Export CSV</button>
+      </div>
+    </div>
+    <div class="kpis" id="an-kpis"></div>
+    <div class="angrid" style="margin-top:12px">
+      <div class="ancard"><h2>Picked qty per day</h2><div id="an-daily"></div></div>
+      <div class="ancard"><h2>Speed % per day <span class="note">(100% = on target)</span></h2><div id="an-speed"></div></div>
+      <div class="ancard"><h2>Qty by destination</h2><div id="an-dest"></div></div>
+      <div class="ancard"><h2>Qty by truck type</h2><div id="an-truck"></div></div>
+      <div class="ancard"><h2>Pickings started by hour of day</h2><div id="an-hour"></div></div>
+      <div class="ancard"><h2>Validation wait <span class="note">(picking end → validation start)</span></h2><div id="an-vlag"></div></div>
+    </div>
+    <h2 style="margin-top:16px">By destination</h2>
+    <div class="scroll" style="max-height:none"><table>
+      <thead><tr><th>Destination</th><th class="num">Pickings</th><th class="num">Qty</th><th class="num">Target hrs</th><th class="num">Rendered hrs</th><th class="num">Speed %</th><th class="num">On-time %</th><th class="num">Avg validation min</th></tr></thead>
+      <tbody id="an-table"></tbody>
+    </table></div>
+    <p class="note" style="margin-top:10px">Range applies to the picking start date. <b>Speed</b> = target ÷ rendered time (finished pickings). <b>On-time</b> = finished at or before the target end. <b>Qty/hr</b> = picked qty ÷ rendered hours. <b>Validation wait</b> = time a finished picking waited before validation started. Open and unvalidated items are shown in the counts but excluded from speed.</p>
   </div>
 
   <!-- LOG -->
@@ -1519,7 +1562,7 @@ function renderLog(){
   document.getElementById('s-valdone').textContent = valDone.length;
   { const vs = valDone.map(e=>e.val_speed_pct).filter(v=>v!=null); document.getElementById('s-valspeed').textContent = vs.length ? (vs.reduce((a,b)=>a+b,0)/vs.length).toFixed(0)+'%' : '—'; }
   document.getElementById('s-valavg').textContent = valDone.length ? f1(valDone.reduce((s,e)=>s+e.val_min,0)/valDone.length) : '—';
-  renderActive(); renderValidation(); renderStrip(); renderChips(); renderPerf(); renderQueue();
+  renderActive(); renderValidation(); renderStrip(); renderChips(); renderPerf(); renderAnalytics(); renderQueue();
   const openN = entries.length - doneList.length;
   document.getElementById('l-badge').textContent = `${entries.length} entries · ${openN} open`;
 }
@@ -1701,6 +1744,142 @@ function exportPerfCSV(){
   out.push([], ['Daily breakdown'], ['Picker / Validator','Date','Pickings','Validations','Picked Qty','Validated Qty','Target Hrs','Rendered Hrs','Available Hrs','Speed %','Productivity %','Overall %']);
   list.forEach(p=> p.days.slice().reverse().forEach(d=> out.push([p.name, d.date, d.n, d.nv, d.qty, d.vqty, h(d.tgt), h(d.worked), workHrs, r1(d.speed), r1(d.prod), r1(d.overall)])));
   download(`picker-performance-${new Date().toISOString().slice(0,10)}.csv`, '\ufeff'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
+}
+
+
+/* ---------- ANALYTICS ---------- */
+let anRange = 'month';
+const AN_RANGES = [['today','Today'],['7d','Last 7 days'],['month','This month'],['all','All time']];
+function anBounds(){
+  const now = new Date(), today = dayKey(now);
+  if (anRange === 'today') return [today, today];
+  if (anRange === '7d'){ const d = new Date(now); d.setDate(d.getDate()-6); return [dayKey(d), today]; }
+  if (anRange === 'month') return [`${now.getFullYear()}-${pad(now.getMonth()+1)}-01`, today];
+  if (anRange === 'custom') return [document.getElementById('an-from').value || '0000-00-00', document.getElementById('an-to').value || '9999-99-99'];
+  return ['0000-00-00','9999-99-99'];
+}
+function setAnRange(r){
+  anRange = r;
+  if (r !== 'custom'){ const [a,b] = anBounds(); document.getElementById('an-from').value = a==='0000-00-00'?'':a; document.getElementById('an-to').value = b==='9999-99-99'?'':b; }
+  renderAnalytics();
+}
+function setAnCustom(){ anRange = 'custom'; renderAnalytics(); }
+const anAvg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
+const anSum = (a, f) => a.reduce((s,e)=>s+(f(e)||0),0);
+const anSpeed = list => { const d = list.filter(e=>e.end && e.rendered_min > 0); const r = anSum(d, e=>e.rendered_min); return r > 0 ? anSum(d, e=>e.target_min)/r*100 : null; };
+const anOnTime = list => { const d = list.filter(e=>e.end); return d.length ? d.filter(e=>new Date(e.end) <= new Date(e.target_end)).length/d.length*100 : null; };
+const anLag = e => (e.end && e.val_start) ? Math.max(0, (new Date(e.val_start) - new Date(e.end))/60000) : null;
+
+function anBars(items, two, colA, colB, fmtv){
+  if (!items.length || !items.some(i=>i.a || i.b)) return '<div class="anempty">No data in this range.</div>';
+  const W=640, H=200, pl=40, pr=6, pt=8, pb=24, iw=W-pl-pr, ih=H-pt-pb;
+  const max = Math.max(1, ...items.map(i=>Math.max(i.a||0, i.b||0))), n = items.length, bw = iw/n, w = Math.max(2, bw*(two?0.38:0.7));
+  const step = Math.ceil(n/12), nice = v => v >= 1000 ? (v/1000).toFixed(v>=10000?0:1)+'k' : String(Math.round(v));
+  let g = '';
+  for (let k=0;k<=4;k++){ const y = pt+ih-ih*k/4; g += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${pl-4}" y="${y+3}" text-anchor="end">${nice(max*k/4)}</text>`; }
+  items.forEach((it,i)=>{
+    const x0 = pl + i*bw + bw/2;
+    const bar = (v, off, col, nm) => v ? `<rect x="${x0+off}" y="${pt+ih-ih*v/max}" width="${w}" height="${ih*v/max}" rx="1.5" style="fill:${col}"><title>${esc(it.l)} · ${nm}${fmtv(v)}</title></rect>` : '';
+    g += two ? bar(it.a, -w-1, colA, 'picked ') + bar(it.b, 1, colB, 'validated ') : bar(it.a, -w/2, colA, '');
+    if (i % step === 0) g += `<text x="${x0}" y="${H-8}" text-anchor="middle">${esc(it.l)}</text>`;
+  });
+  return `<svg class="ansvg" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
+}
+function anLine(items){
+  const pts = items.filter(i=>i.v != null);
+  if (!pts.length) return '<div class="anempty">No finished pickings in this range.</div>';
+  const W=640, H=200, pl=40, pr=10, pt=8, pb=24, iw=W-pl-pr, ih=H-pt-pb, n = items.length;
+  const max = Math.max(120, Math.ceil(Math.max(...pts.map(p=>p.v))/20)*20);
+  const X = i => pl + (n>1 ? iw*i/(n-1) : iw/2), Y = v => pt+ih-ih*Math.min(v,max)/max, step = Math.ceil(n/12);
+  let g = '';
+  for (let k=0;k<=4;k++){ const y = pt+ih-ih*k/4; g += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl-4}" y="${y+3}" text-anchor="end">${Math.round(max*k/4)}%</text>`; }
+  g += `<line x1="${pl}" x2="${W-pr}" y1="${Y(100)}" y2="${Y(100)}" stroke="var(--green)" stroke-dasharray="4 3" stroke-width="1.5"/>`;
+  let path = '', pen = false;
+  items.forEach((it,i)=>{ if (it.v == null){ pen = false; return; } path += (pen?'L':'M') + X(i).toFixed(1) + ' ' + Y(it.v).toFixed(1) + ' '; pen = true; });
+  g += `<path d="${path}" fill="none" stroke="var(--blue)" stroke-width="2"/>`;
+  items.forEach((it,i)=>{
+    if (it.v != null) g += `<circle cx="${X(i)}" cy="${Y(it.v)}" r="3.5" style="fill:${pctCol(it.v)}"><title>${esc(it.l)} · ${it.v.toFixed(0)}%</title></circle>`;
+    if (i % step === 0) g += `<text x="${X(i)}" y="${H-8}" text-anchor="middle">${esc(it.l)}</text>`;
+  });
+  return `<svg class="ansvg" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
+}
+function anHBars(rows, fmtv){
+  rows = rows.filter(r=>r.v > 0);
+  if (!rows.length) return '<div class="anempty">No data in this range.</div>';
+  const max = Math.max(...rows.map(r=>r.v)), tot = rows.reduce((s,r)=>s+r.v,0);
+  return rows.map(r=>`<div class="hb"><span title="${esc(r.l)}">${esc(r.l)}</span><div class="t"><i style="width:${r.v/max*100}%;background:${r.c}"></i></div><span class="v">${fmtv(r.v)} <span style="color:var(--mute)">${(r.v/tot*100).toFixed(0)}%</span></span></div>`).join('');
+}
+function anDays(list){
+  const [fa, fb] = anBounds(), keys = list.map(e=>dayKey(new Date(e.start))).sort();
+  if (!keys.length) return [];
+  let a = fa === '0000-00-00' ? keys[0] : fa, b = fb === '9999-99-99' ? keys[keys.length-1] : fb;
+  const out = [], d = new Date(a+'T00:00'), end = new Date(b+'T00:00');
+  while (d <= end && out.length < 400){ out.push(dayKey(d)); d.setDate(d.getDate()+1); }
+  return out.slice(-62);   // keep the chart readable: the latest 62 days
+}
+function anCollect(){
+  const [from, to] = anBounds();
+  return entries.filter(e=>{ const d = dayKey(new Date(e.start)); return d >= from && d <= to; });
+}
+function renderAnalytics(){
+  const L = anCollect(), done = L.filter(e=>e.end);
+  document.getElementById('an-range').innerHTML = AN_RANGES.map(([k,l])=>`<button class="chip ${anRange===k?'on':''}" onclick="setAnRange('${k}')">${l}</button>`).join('');
+  const rendHrs = anSum(done, e=>e.rendered_min)/60, qty = anSum(done, e=>e.qty);
+  const sp = anSpeed(L), ot = anOnTime(L), lags = L.map(anLag).filter(v=>v!=null), vdone = L.filter(e=>e.val_end && e.val_min != null);
+  const vsp = anAvg(vdone.map(e=>e.val_speed_pct).filter(v=>v!=null));
+  const now = Date.now(), overdue = L.filter(e=>!e.end && now > new Date(e.target_end)).length;
+  const kpi = (l,v,c)=>`<div class="kpi"><span>${l}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
+  document.getElementById('an-kpis').innerHTML =
+    kpi('Entries', L.length) + kpi('Finished', done.length, 'var(--green)') + kpi('Picked qty', fmt(qty)) +
+    kpi('Qty / hr', rendHrs > 0 ? fmt(qty/rendHrs) : '—', 'var(--acc)') +
+    kpi('Speed %', pctTxt(sp), pctCol(sp)) + kpi('On-time %', pctTxt(ot), pctCol(ot)) +
+    kpi('Avg validation wait', lags.length ? hm(anAvg(lags)) : '—', 'var(--amber)') +
+    kpi('Validation speed %', pctTxt(vsp), pctCol(vsp)) +
+    kpi('Open overdue', overdue, overdue ? 'var(--rose)' : 'var(--mute)');
+
+  /* daily */
+  const days = anDays(L), lab = k => k.slice(5).replace('-','/');
+  const vl = entries.filter(e=>e.val_end);
+  document.getElementById('an-daily').innerHTML =
+    `<div class="anleg"><span><i style="background:var(--blue)"></i>Picked</span><span><i style="background:var(--green)"></i>Validated</span></div>` +
+    anBars(days.map(k=>({l:lab(k), a:anSum(done.filter(e=>dayKey(new Date(e.start))===k), e=>e.qty), b:anSum(vl.filter(e=>dayKey(new Date(e.val_end))===k), e=>e.qty)})), true, 'var(--blue)', 'var(--green)', v=>fmt(v)+' qty');
+  document.getElementById('an-speed').innerHTML = anLine(days.map(k=>({l:lab(k), v:anSpeed(done.filter(e=>dayKey(new Date(e.start))===k))})));
+
+  /* destination / truck */
+  const byDest = DESTS.map(d=>({l:d, v:anSum(L.filter(e=>e.dest===d), e=>e.qty), c:DEST_COL[d]}));
+  document.getElementById('an-dest').innerHTML = anHBars(byDest.sort((a,b)=>b.v-a.v), v=>fmt(v));
+  const tq = {}; L.forEach(e=>e.lines.forEach(l=>{ tq[l.truck] = (tq[l.truck]||0) + (l.qty||0); }));
+  document.getElementById('an-truck').innerHTML = anHBars(TRUCKS.map(t=>({l:t, v:tq[t]||0, c:'var(--acc)'})).sort((a,b)=>b.v-a.v), v=>fmt(v));
+
+  /* hour of day */
+  const hrs = Array.from({length:24}, (_,h)=>({l:pad(h), a:0}));
+  L.forEach(e=>{ hrs[new Date(e.start).getHours()].a++; });
+  document.getElementById('an-hour').innerHTML = anBars(hrs, false, 'var(--amber)', null, v=>v+' picking(s)');
+
+  /* validation wait buckets */
+  const bk = [['< 5 min',0,5],['5–15',5,15],['15–30',15,30],['30–60',30,60],['1–2 h',60,120],['> 2 h',120,1e9]];
+  const lagRows = bk.map(([l,a,b])=>({l, v:lags.filter(m=>m>=a && m<b).length, c:'var(--amber)'}));
+  document.getElementById('an-vlag').innerHTML = anHBars(lagRows, v=>v+' pick.');
+
+  /* destination table */
+  const rows = DESTS.map(d=>{
+    const x = L.filter(e=>e.dest===d); if (!x.length) return null;
+    const dn = x.filter(e=>e.end), vm = x.filter(e=>e.val_min != null).map(e=>e.val_min), s = anSpeed(x), o = anOnTime(x);
+    return {d, n:x.length, q:anSum(x,e=>e.qty), t:anSum(dn,e=>e.target_min), r:anSum(dn,e=>e.rendered_min), s, o, v:anAvg(vm)};
+  }).filter(Boolean).sort((a,b)=>b.q-a.q);
+  document.getElementById('an-table').innerHTML = rows.length ? rows.map(r=>`<tr><td>${destTag(r.d)}</td><td class="num">${r.n}</td><td class="num">${fmt(r.q)}</td><td class="num">${fh(r.t)}</td><td class="num">${fh(r.r)}</td>
+    <td class="num" style="color:${pctCol(r.s)}"><b>${pctTxt(r.s)}</b></td><td class="num" style="color:${pctCol(r.o)}"><b>${pctTxt(r.o)}</b></td><td class="num">${r.v==null?'—':f1(r.v)}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="note" style="text-align:center;padding:20px">No entries in this range.</td></tr>';
+}
+function exportAnalyticsCSV(){
+  const L = anCollect(); if (!L.length) return alert('No entries in this range.');
+  const done = L.filter(e=>e.end), days = anDays(L), vl = entries.filter(e=>e.val_end), r1 = v => v==null ? '' : v.toFixed(1);
+  const out = [[`Analytics — ${anRange} (${anBounds().join(' to ')})`], [], ['Date','Entries','Finished','Picked Qty','Validated Qty','Speed %','On-time %']];
+  days.forEach(k=>{ const x = L.filter(e=>dayKey(new Date(e.start))===k), d = x.filter(e=>e.end);
+    out.push([k, x.length, d.length, anSum(d,e=>e.qty), anSum(vl.filter(e=>dayKey(new Date(e.val_end))===k),e=>e.qty), r1(anSpeed(x)), r1(anOnTime(x))]); });
+  out.push([], ['Destination','Pickings','Qty','Target Hrs','Rendered Hrs','Speed %','On-time %']);
+  DESTS.forEach(d=>{ const x = L.filter(e=>e.dest===d); if (x.length) out.push([d, x.length, anSum(x,e=>e.qty), fh(anSum(x.filter(e=>e.end),e=>e.target_min)), fh(anSum(x.filter(e=>e.end),e=>e.rendered_min)), r1(anSpeed(x)), r1(anOnTime(x))]); });
+  download(`analytics-${new Date().toISOString().slice(0,10)}.csv`, '﻿'+out.map(r=>r.map(csvCell).join(',')).join('\n'), 'text/csv');
 }
 
 /* ---------- BREAKS ---------- */
@@ -2330,7 +2509,7 @@ window.addEventListener('offline', ()=>{ markOffline(); setSync(false, 'Offline 
   applyTheme((()=>{ try { return localStorage.getItem('pick_theme_v1'); } catch(e){ return null; } })() || 'belize');
   { const _t = (()=>{ try { return localStorage.getItem('pick_tab_v2'); } catch(e){ return null; } })(); showTab(!_t || GATED.includes(_t) ? 'ops' : _t === 'summary' ? 'perf' : _t); }
   document.getElementById('p-work').value = workHrs;
-  fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
+  fillDestSelects(); onTypeChange(); renderRoster(); renderQueue(); renderBreaks(); renderSettings(); setPerfRange('month'); setAnRange('month'); renderLog(); preview(); renderSyncBtn(); renderWho();
   { const d = document.getElementById('lockDlg'); d.addEventListener('cancel', e=>e.preventDefault()); d.addEventListener('close', ()=>{ if (locked()) updateLock(); }); }
   updateLock(); syncNow(); rtConnect(); pollLoop();
   setInterval(()=>{ renderActive(); renderStrip(); if (!document.getElementById('valq').contains(document.activeElement)) renderValidation(); }, 30000);
