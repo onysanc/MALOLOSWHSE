@@ -908,7 +908,7 @@ function renderQueue(){
     return `<tr class="qrow ${sel?'sel':''}" data-qid="${q.id}">
       <td><input type="checkbox" class="qchk" ${sel?'checked':''} onchange="qToggle('${q.id}',this.checked)" aria-label="Select"></td>
       <td><span class="tag ${q.type==='STO'?'sto':''}">${esc(q.type)}</span></td>
-      <td class="num" style="white-space:nowrap">${esc(q.shipment_no)}${editBtn(`editQueueShipment('${q.id}')`, 'Edit shipment no.')}</td>
+      <td class="num" style="white-space:nowrap">${esc(q.shipment_no)}${editBtn(`editQueueShipment('${q.id}')`, 'Edit shipment no.')}${q.unFrom ? `<div class="note" title="Unassigned ${fmtDT(q.unAt)}${q.unBy ? ' by ' + esc(q.unBy) : ''}">↩ from ${esc(q.unFrom)}</div>` : ''}</td>
       <td>${destTag(q.dest)}</td>
       <td>${q.lines.map(l=>`<span class="num qsub">${esc(l.so||'—')}</span>`).join('')}</td>
       <td>${q.lines.map(l=>`<span class="num qsub">${esc(l.truck)}</span>`).join('')}</td>
@@ -1352,7 +1352,9 @@ function renderActive(){
       <div class="ph">${destTag(e.dest)}<span class="tag ${e.type==='STO'?'sto':''}">${esc(e.type)}</span><span class="num">${esc(e.ref || e.shipment_no)}</span></div>
       <div class="note">${esc(e.picker)} · ${fmt(e.qty)} qty · ${fmt(e.final_min)} min · end ${fmtDT(e.target_end)}</div>
       ${batchTag(e) ? `<div class="note" style="color:var(--acc)">${batchTag(e)}</div>` : ''}
+      ${e.restarts ? `<div class="note" style="color:var(--amber)" title="Original start ${fmtDT(e.prev_start)}">↺ restarted ${fmtDT(e.restartedAt)}${e.restarts > 1 ? ' · ' + e.restarts + '×' : ''}</div>` : ''}
       <div class="pm"><span class="vtime" style="color:${late?'var(--rose)':'var(--acc)'}">${hm(Math.abs(mins))} ${late?'overdue':'left'}</span><button class="ok" onclick="finishNow('${e.id}')">✔ Finish</button></div>
+      <div class="row"><button onclick="guard(()=>restartPicking('${e.id}'))" title="Restart the clock from now — password required">🔒 ↺ Restart</button><button onclick="guard(()=>unassignPicking('${e.id}'))" title="Remove the picker and send back to Pending ahead — password required">🔒 ⇦ Unassign</button></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`;
   }).join('') : '<div class="note card" style="grid-column:1/-1;text-align:center">No open pickings — use ＋ Add one under Pending ahead to start one.</div>';
@@ -1529,6 +1531,39 @@ function renderValidation(){
   }).join('') : '<div class="note card" style="grid-column:1/-1;text-align:center">Nothing waiting for validation — finished pickings appear here.</div>';
 }
 
+/* ---------- RESTART / UNASSIGN AN ACTIVE PICKING ---------- */
+function restartPicking(id){
+  const e = entries.find(x=>x.id===id); if (!e || e.end) return;
+  if (!confirm(`Restart this picking now?\n\n${e.ref || e.shipment_no}\nPicker: ${e.picker}\nQty: ${fmt(e.qty)}\n\nThe clock starts again from now and the target is recalculated. The earlier start time is dropped (kept only as a note).`)) return;
+  const now = new Date(), oldBatch = e.batch;
+  if (!e.restarts) e.prev_start = e.start;   // remember the very first start
+  if (oldBatch){ e.batch = null; e.bseq = null; e.batch_n = null; e.batch_qty = null; }
+  e.start = now.toISOString();
+  const t = computeTarget(e.lines, now);
+  Object.assign(e, {qty:t.qty, target_min:r1(t.netMin), break_min:r1(t.brk), final_min:r1(t.finalMin), target_end:t.end.toISOString()});
+  if (oldBatch) retargetBatch(oldBatch);   // the other rows of that batch recalculate without this one
+  joinBatch(e);
+  e.restarts = (e.restarts || 0) + 1; e.restartedAt = now.toISOString(); e.restartedBy = actor();
+  persist(); renderLog();
+}
+function unassignPicking(id){
+  const e = entries.find(x=>x.id===id); if (!e || e.end) return;
+  if (!confirm(`Unassign ${e.picker} and send this back to Pending ahead?\n\n${e.ref || e.shipment_no}\nQty: ${fmt(e.qty)}\n\nThe running clock and this log record are removed. Pick a picker in Pending ahead and press ▶ Start to begin again.`)) return;
+  const now = new Date().toISOString(), lines = e.lines.map(l=>({so:l.so, truck:l.truck, qty:l.qty}));
+  const key = qKey(e.dest, e.shipment_no, lines);
+  const into = queue.find(q=>q.type===e.type && qKey(q.dest, q.shipment_no, q.lines) === key);
+  if (into){   // another picker's share of the same SO / DR is already waiting: add this share back to it
+    lines.forEach(l=>{ const m = into.lines.find(x=>x.so===l.so && x.truck===l.truck); if (m) m.qty += l.qty; else into.lines.push(l); });
+    if (into.mode === 'custom'){ into.shares = []; into.share1 = null; }
+    into.unFrom = e.picker; into.unAt = now; into.unBy = actor();
+  } else {
+    queue.push({id:qId(), type:e.type, shipment_no:e.shipment_no, dest:e.dest, picker:'', addedAt:now, lines, unFrom:e.picker, unAt:now, unBy:actor()});
+  }
+  entries = entries.filter(x=>x.id!==id);
+  retargetBatch(e.batch);
+  persist(); renderLog();
+}
+
 /* ---------- COMPLETE / DELETE ---------- */
 function completeEntry(id){
   const e = entries.find(x=>x.id===id); if(!e) return;
@@ -1589,7 +1624,7 @@ function renderLog(){
       <td>${destTag(e.dest)}</td>
       <td class="num" style="text-align:left">${esc(e.ref || '—')}</td>
       <td>${e.lines.map(l=>`<div class="num" style="text-align:left">${esc(l.so||'—')} · ${esc(l.truck)} · ${fmt(l.qty)}</div>`).join('')}</td>
-      <td class="pkcell" title="${esc(e.picker)}">${esc(e.picker)}${batchTag(e) ? `<div class="note">${batchTag(e)}</div>` : ''}</td>
+      <td class="pkcell" title="${esc(e.picker)}">${esc(e.picker)}${batchTag(e) ? `<div class="note">${batchTag(e)}</div>` : ''}${e.restarts ? `<div class="note" title="Original start ${fmtDT(e.prev_start)}">↺ restarted ${fmtDT(e.restartedAt)}</div>` : ''}</td>
       <td class="num">${fmt(e.qty)}</td>
       <td class="num">${fmt(e.target_min)}</td>
       <td class="num">${fh(e.target_min)}</td>
