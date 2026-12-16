@@ -1354,7 +1354,7 @@ function renderActive(){
       ${batchTag(e) ? `<div class="note" style="color:var(--acc)">${batchTag(e)}</div>` : ''}
       ${e.restarts ? `<div class="note" style="color:var(--amber)" title="Original start ${fmtDT(e.prev_start)}">↺ restarted ${fmtDT(e.restartedAt)}${e.restarts > 1 ? ' · ' + e.restarts + '×' : ''}</div>` : ''}
       <div class="pm"><span class="vtime" style="color:${late?'var(--rose)':'var(--acc)'}">${hm(Math.abs(mins))} ${late?'overdue':'left'}</span><button class="ok" onclick="finishNow('${e.id}')">✔ Finish</button></div>
-      <div class="row"><button onclick="guard(()=>restartPicking('${e.id}'))" title="Restart the clock from now — password required">🔒 ↺ Restart</button><button onclick="guard(()=>unassignPicking('${e.id}'))" title="Remove the picker and send back to Pending ahead — password required">🔒 ⇦ Unassign</button></div>
+      <div class="row"><button onclick="restartPicking('${e.id}')" title="Restart the clock from now">↺ Restart</button><button onclick="unassignPicking('${e.id}')" title="Remove the picker and send back to Pending ahead">⇦ Unassign</button></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`;
   }).join('') : '<div class="note card" style="grid-column:1/-1;text-align:center">No open pickings — use ＋ Add one under Pending ahead to start one.</div>';
